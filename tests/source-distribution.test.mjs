@@ -19,6 +19,8 @@ test('the source retains the public entry point, private storage layout and lice
         'LICENSE',
         'public_html/index.php',
         'public_html/.htaccess',
+        'docs/.htaccess',
+        'storage/.htaccess',
         'storage/attachments/.gitkeep',
         'storage/avatars/.gitkeep',
         'storage/logs/.gitkeep',
@@ -32,7 +34,7 @@ test('the source retains the public entry point, private storage layout and lice
 test('the tracked source root matches the shared-hosting layout', () => {
     const allowed = new Set([
         '.gitattributes', '.github', '.gitignore', '.gitleaksignore',
-        'LICENSE', 'README.md', 'docs', 'frontend', 'public_html', 'scripts', 'storage', 'tests', 'translations',
+        'LICENSE', 'README.md', 'README.fr.md', 'docs', 'frontend', 'public_html', 'scripts', 'storage', 'tests', 'translations',
     ]);
     const entries = new Set(trackedPaths().map(path => path.split('/', 1)[0]));
     const unexpected = [...entries].filter(entry => !allowed.has(entry));
@@ -111,6 +113,7 @@ test('public sources use Causette and retain only the documented upstream refere
         ['public_html/assets/js/call.js', [/prologue\.(?:activeCallSession|activeCallOverlayMode|preferredMicDeviceId|preferredCameraDeviceId|micVolume|speakerVolume)(?=')/g]],
         ['public_html/assets/js/chat.js', [/prologue\.sidebar\.chatMode(?=')/g]],
         ['README.md', [/\[Prologue v1\.0\.1\]\(https:\/\/github\.com\/michaelstaake\/Prologue\)/g]],
+        ['README.fr.md', [/\[Prologue v1\.0\.1\]\(https:\/\/github\.com\/michaelstaake\/Prologue\)/g]],
         ['docs/import.md', [/\bPrologue 1\.0\.1\b/g, /"prologue-1\.0\.1"/g, /\bprologue-import-state\.json\b/g]],
         ['docs/branding.md', [/\bPrologueImport(?=\.php)/g]],
         ['public_html/app/controllers/InstallController.php', [/\bPrologueImport\b/g]],
@@ -119,7 +122,7 @@ test('public sources use Causette and retain only the documented upstream refere
         ['public_html/app/locales/en/install.php', [/\bPrologue (?:1\.0\.1|data|encryption)\b/g]],
         ['public_html/app/locales/fr/install.php', [/\bPrologue 1\.0\.1\b/g, /de Prologue(?= (?:sont|dans))/g]],
     ]);
-    const filenames = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'public_html', 'docs', 'README.md'], {
+    const filenames = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'public_html', 'docs', 'README.md', 'README.fr.md'], {
         cwd: fileURLToPath(root),
         encoding: 'utf8',
     }).split('\0').filter(filename => filename && existsSync(new URL(filename, root)));

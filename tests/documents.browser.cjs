@@ -114,9 +114,9 @@ async function upload(page, filename, {
         assert.equal(await page.locator('#documents-selected-name').textContent(), filename);
     } else {
         if (await page.locator('#documents-upload').getAttribute('open') === null) {
-            await page.getByText('Ajouter un fichier', { exact: true }).click();
+            await page.getByText('Ajouter des fichiers', { exact: true }).click();
         }
-        await form.getByLabel('Fichier à déposer').setInputFiles({
+        await form.getByLabel('Fichier(s) à déposer').setInputFiles({
             name: filename,
             mimeType: mime,
             buffer,
@@ -125,7 +125,7 @@ async function upload(page, filename, {
 
     const expires = form.getByRole('checkbox', { name: 'Expiration', exact: true });
     const duration = form.getByRole('combobox', { name: 'Expire après' });
-    const canDelete = form.getByLabel('Autoriser les autres membres à supprimer ce fichier');
+    const canDelete = form.getByLabel('Autoriser les autres membres à supprimer ces fichiers');
     assert.equal(await expires.isChecked(), false);
     assert.equal(await duration.isHidden(), true);
     assert.equal(await canDelete.isChecked(), false);
@@ -198,6 +198,27 @@ async function exerciseFolders(member, guest, filename) {
     }
 
     const firstAddress = await createFolder(firstFolder);
+    const colorPicker = member.getByRole('button', { name: 'Changer la couleur du dossier ' + firstFolder });
+    const palette = member.getByRole('dialog', { name: 'Couleur du dossier' });
+    await colorPicker.click();
+    assert.equal(await palette.getByRole('radio').count(), 8);
+    assert.equal(await palette.getByRole('radio', { name: 'Par défaut' }).isChecked(), true);
+    const folderId = new URL(firstAddress).searchParams.get('folder');
+    assert.equal((await member.request.post('/documents/folder/color', { form: { folder: folderId, color: 'violet' } })).status(), 403);
+    await palette.getByRole('radio', { name: 'Violet' }).check();
+    await submit(member, '/documents/folder/color', palette.getByRole('button', { name: 'Enregistrer', exact: true }));
+    await member.getByText('Couleur du dossier enregistrée.', { exact: true }).waitFor();
+    assert.equal(member.url(), firstAddress);
+    assert.equal(await member.locator('.documents-current-folder [data-document-tone]').getAttribute('data-document-tone'), 'violet');
+    await colorPicker.click();
+    assert.equal(await palette.getByRole('radio', { name: 'Violet' }).isChecked(), true);
+    await member.keyboard.press('Escape');
+    await palette.waitFor({ state: 'hidden' });
+    assert.equal(await colorPicker.evaluate(button => button === document.activeElement), true);
+    await guest.goto(firstAddress);
+    assert.equal(await guest.locator('.documents-current-folder [data-document-tone="violet"]').count(), 1);
+    assert.equal(await guest.getByRole('button', { name: 'Change folder color for ' + firstFolder }).count(), 0);
+
     const fromFolder = 'Déposé depuis le dossier.png';
     await upload(member, fromFolder);
     assert.equal(new URL(member.url()).searchParams.has('folder'), false, 'Uploads from a folder land at the root');
@@ -232,6 +253,38 @@ async function exerciseFolders(member, guest, filename) {
     await sharedRow(guest, filename).waitFor();
     assert.equal(await guest.getByRole('button', { name: 'Move ' + filename }).count(), 0, 'A different member cannot move the file');
     assert.equal(await guest.getByText('Delete folder', { exact: true }).count(), 0, 'A different member cannot delete the folder');
+
+    const row = sharedRow(member, filename);
+    const rename = row.getByRole('button', { name: 'Choisir un nom d’affichage pour ' + filename });
+    assert.equal(await rename.evaluate(button => button.nextElementSibling.classList.contains('documents-move')), true);
+    await rename.click();
+    const renameDialog = member.getByRole('dialog', { name: 'Choisir un nom d’affichage' });
+    const nameField = renameDialog.getByRole('textbox', { name: 'Nom d’affichage' });
+    const prettyName = 'Plan & validation';
+    assert.equal(await nameField.inputValue(), '');
+    const id = await renameDialog.locator('input[name=document]').inputValue();
+    const invalidCsrf = await member.request.post('/documents/rename', { form: { document: id, display_name: prettyName } });
+    assert.equal(invalidCsrf.status(), 403, 'A rename without CSRF proof is refused');
+    await nameField.fill(prettyName);
+    await submit(member, '/documents/rename', renameDialog.getByRole('button', { name: 'Enregistrer', exact: true }));
+    await member.getByText('Nom d’affichage enregistré.', { exact: true }).waitFor();
+    assert.equal(new URL(member.url()).search, new URL(secondAddress).search, 'Renaming retains the active folder');
+    const namedRow = sharedRow(member, prettyName);
+    assert.equal(await namedRow.locator('.documents-original-name').textContent(), `(${filename})`);
+    assert.equal(await namedRow.locator('a.documents-download').getAttribute('download'), filename);
+    const fontSizes = await namedRow.evaluate(element => ['.documents-file-name', '.documents-original-name']
+        .map(selector => parseFloat(getComputedStyle(element.querySelector(selector)).fontSize)));
+    assert.ok(fontSizes[1] < fontSizes[0], 'The original filename uses a smaller font');
+    await guest.reload();
+    const guestNamedRow = sharedRow(guest, prettyName);
+    await guestNamedRow.waitFor();
+    assert.equal(await guestNamedRow.locator('[data-document-rename]').count(), 0, 'Other members see the name without a rename button');
+    await namedRow.locator('[data-document-rename]').click();
+    assert.equal(await nameField.inputValue(), prettyName);
+    await nameField.fill('');
+    await submit(member, '/documents/rename', renameDialog.getByRole('button', { name: 'Enregistrer', exact: true }));
+    await member.getByText('Nom d’affichage enregistré.', { exact: true }).waitFor();
+    assert.equal(await sharedRow(member, filename).locator('.documents-original-name').count(), 0, 'Clearing the name removes the duplicate filename');
 
     await member.getByText('Supprimer le dossier', { exact: true }).click();
     await submit(member, '/documents/folder/delete', member.getByRole('button', { name: 'Supprimer', exact: true }));
@@ -269,7 +322,43 @@ async function exerciseDocumentTypeVerification(admin, member) {
     assert.match(previewResponse.headers()['content-disposition'], /^attachment\b/i);
     assert.equal(previewResponse.headers()['x-content-type-options'], 'nosniff');
     assert.deepEqual(await previewResponse.body(), bytes);
-    await upload(member, 'Unlisted type.txt', { buffer: bytes, mime: 'text/plain', expectSuccess: false });
+    const form = member.locator('#documents-upload-form');
+    const picker = form.locator('#documents-file');
+    const unsupported = { name: 'Unlisted type.txt', mimeType: 'text/plain', buffer: bytes };
+    if (await member.locator('#documents-upload').getAttribute('open') === null) {
+        await member.getByText('Ajouter des fichiers', { exact: true }).click();
+    }
+    let uploadRequests = 0;
+    const recordUpload = request => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === '/documents/upload') uploadRequests++;
+    };
+    member.on('request', recordUpload);
+    try {
+        await picker.setInputFiles(unsupported);
+        await member.getByText('Ce type de fichier est indisponible.', { exact: true }).waitFor();
+        assert.equal(await picker.evaluate(input => input.files.length), 0);
+        const transfer = await member.evaluateHandle(name => {
+            const data = new DataTransfer();
+            data.items.add(new File(['Disabled extension'], name, { type: 'text/plain' }));
+            return data;
+        }, unsupported.name);
+        try {
+            await member.locator('[data-documents-page]').dispatchEvent('drop', { dataTransfer: transfer });
+        } finally {
+            await transfer.dispose();
+        }
+        assert.equal(await picker.evaluate(input => input.files.length), 0);
+        assert.equal(await member.locator('#documents-upload-status').textContent(), 'Ce type de fichier est indisponible.');
+        assert.equal(uploadRequests, 0);
+    } finally {
+        member.off('request', recordUpload);
+    }
+    const refused = await member.request.post('/documents/upload', { multipart: {
+        csrf_token: await form.locator('[name=csrf_token]').inputValue(), file: unsupported,
+    } });
+    assert.ok(/This file type is unavailable\.|Ce type de fichier est indisponible\./.test(await refused.text()),
+        'The server independently refuses the extension');
+    assert.equal(await sharedRow(member, unsupported.name).count(), 0);
     await upload(member, 'Verified with check off.png');
     assert.equal(await sharedRow(member, 'Verified with check off.png').locator('a.documents-file-name').count(), 1,
         'Matching files retain their preview while the check is off');
@@ -277,6 +366,87 @@ async function exerciseDocumentTypeVerification(admin, member) {
     await upload(member, 'Second type fixture.pdf', { ...file, expectSuccess: false });
     assert.equal(await sharedRow(member, filename).locator('a.documents-file-name').count(), 0,
         'Switching verification on never turns a prior mismatch into a preview');
+}
+
+async function exerciseBulkActions(member, guest) {
+    const names = ['Lot navigateur A.png', 'Lot navigateur B.png', 'Lot navigateur C.png'];
+    const uploadForm = member.locator('#documents-upload-form');
+    await member.getByText('Ajouter des fichiers', { exact: true }).click();
+    await uploadForm.getByLabel('Fichier(s) à déposer').setInputFiles(names.slice(0, 2).map(name => ({
+        name, mimeType: 'image/png', buffer: fixturePng,
+    })));
+    assert.equal(await member.locator('#documents-selected-name').textContent(), names.slice(0, 2).join(', '));
+
+    const transfer = await member.evaluateHandle(({ bytes, names }) => {
+        const data = new DataTransfer();
+        for (const name of names) data.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }));
+        return data;
+    }, { bytes: [...dropPng], names });
+    try {
+        await member.locator('[data-documents-page]').dispatchEvent('drop', { dataTransfer: transfer });
+    } finally {
+        await transfer.dispose();
+    }
+    assert.equal(await member.locator('#documents-selected-name').textContent(), names.join(', '));
+    await uploadForm.getByRole('checkbox', { name: 'Expiration', exact: true }).check();
+    await uploadForm.getByRole('combobox', { name: 'Expire après' }).selectOption('week');
+    await uploadForm.getByLabel('Autoriser les autres membres à supprimer ces fichiers').check();
+    await submit(member, '/documents/upload', uploadForm.getByRole('button', { name: 'Déposer', exact: true }));
+    await member.getByText('Fichiers déposés.', { exact: true }).waitFor();
+    await openDocuments(guest, 'en');
+    for (const name of names) {
+        const row = sharedRow(guest, name);
+        assert.match(await row.textContent(), /Expires/);
+        assert.equal(await row.getByLabel('Delete ' + name, { exact: true }).count(), 1);
+    }
+
+    await member.goto(origin + '/documents?q=Lot+navigateur');
+    const toolbar = member.locator('.documents-file-list > .documents-batch-actions');
+    const folderList = await member.locator('.documents-shared-folders').boundingBox();
+    const toolbarBox = await toolbar.boundingBox();
+    const filesBox = await member.locator('.documents-file-list > .documents-list').boundingBox();
+    assert.ok(toolbarBox.y - (folderList.y + folderList.height) >= 12, 'Selection is visually separated from folders');
+    assert.ok(Math.abs(filesBox.y - (toolbarBox.y + toolbarBox.height)) < 1, 'Selection directly adjoins the files');
+    const selectAll = await toolbar.getByLabel('Tout sélectionner', { exact: true }).boundingBox();
+    const firstAction = await toolbar.getByRole('button', { name: 'Déplacer la sélection' }).boundingBox();
+    assert.ok(firstAction.x - selectAll.x < 180, 'Action icons sit by the checkbox on the left');
+    const boxes = member.locator('[data-document-select]');
+    assert.equal(await boxes.count(), 3);
+    await boxes.first().click();
+    await boxes.last().click({ modifiers: ['Control'] });
+    assert.deepEqual(await boxes.evaluateAll(inputs => inputs.map(input => input.checked)), [true, false, true]);
+    await boxes.first().click({ modifiers: ['Shift'] });
+    assert.deepEqual(await boxes.evaluateAll(inputs => inputs.map(input => input.checked)), [false, false, false]);
+    await boxes.last().click({ modifiers: ['Shift'] });
+    assert.deepEqual(await boxes.evaluateAll(inputs => inputs.map(input => input.checked)), [true, true, true]);
+
+    const destination = member.getByRole('link', { name: 'Dossier de conception', exact: true });
+    const folderAddress = await destination.getAttribute('href');
+    const dragPost = member.waitForResponse(response => new URL(response.url()).pathname === '/documents/batch' && response.request().method() === 'POST');
+    await member.locator('[data-document-drag]').first().dragTo(destination);
+    assert.ok([302, 303].includes((await dragPost).status()));
+    await member.getByText('Fichiers déplacés.', { exact: true }).waitFor();
+    await member.goto(folderAddress);
+    assert.equal(await boxes.count(), 3);
+    await member.getByLabel('Tout sélectionner', { exact: true }).check();
+    const [archive] = await Promise.all([
+        member.waitForEvent('download'),
+        member.getByRole('button', { name: 'Télécharger la sélection' }).click(),
+    ]);
+    assert.match(archive.suggestedFilename(), /\.zip$/u);
+    const content = await readFile(await archive.path());
+    assert.equal(content.subarray(0, 4).toString('hex'), '504b0304');
+    for (const name of names) assert.ok(content.includes(Buffer.from(name)), name + ' belongs in the archive');
+
+    const deleteAction = member.getByRole('button', { name: 'Supprimer la sélection' });
+    const confirmation = member.getByRole('dialog', { name: 'Supprimer la sélection' });
+    await deleteAction.click();
+    await confirmation.getByRole('button', { name: 'Annuler', exact: true }).click();
+    assert.equal(await boxes.count(), 3);
+    await deleteAction.click();
+    await submit(member, '/documents/batch', confirmation.getByRole('button', { name: 'Supprimer', exact: true }));
+    await member.getByText('Fichiers supprimés.', { exact: true }).waitFor();
+    assert.equal(await boxes.count(), 0);
 }
 
 async function run(browser, errors) {
@@ -300,6 +470,7 @@ async function run(browser, errors) {
     await upload(member, ephemeral, { ephemeral: true, memberDelete: true, fromDrop: true });
     assert.match(await sharedRow(member, ephemeral).textContent(), /Expire le/);
     await exerciseFolders(member, guest, permanent);
+    await exerciseBulkActions(member, guest);
 
     await openDocuments(guest, 'en');
     await guest.getByRole('link', { name: 'Shared files' }).waitFor();
@@ -325,6 +496,9 @@ async function run(browser, errors) {
     if (process.env.CAUSETTE_DOCUMENTS_PDF_FIXTURE === '1') {
         await openDocuments(member, 'fr');
         await upload(member, 'Preview fixture.pdf', { buffer: samplePdf(), mime: 'application/pdf' });
+        const documentBadges = ['Preview fixture.pdf', 'Bilan_2026_prévision.png'].map(name => sharedRow(member, name).locator('.documents-kind'));
+        assert.deepEqual(await Promise.all(documentBadges.map(badge => badge.textContent())), ['PDF', 'PNG']);
+        assert.notEqual(...await Promise.all(documentBadges.map(badge => badge.evaluate(element => getComputedStyle(element).backgroundColor))));
         await preview(member, sharedRow(member, 'Preview fixture.pdf').locator('.documents-file-name'), 'application/pdf');
         await exerciseDocumentTypeVerification(admin, member);
     }

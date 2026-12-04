@@ -99,6 +99,9 @@ if ($scheme !== 'https') {
     exit;
 }
 
+// Only the validated public HTTPS host may set this policy.
+header('Strict-Transport-Security: max-age=31536000');
+
 define('CAUSETTE_CANONICAL_URL', $origin->url);
 define('CAUSETTE_PUBLIC_PATH', $origin->basePath);
 if ($privateRoot !== null) {
@@ -194,10 +197,6 @@ function send_security_headers(bool $isRecoveryPage, ?string $captchaProvider): 
     header('Permissions-Policy: geolocation=(), payment=(), usb=(), camera=(self), microphone=(self)');
     header('Cache-Control: no-store');
     header('Content-Security-Policy: ' . ContentSecurityPolicy::forPage($captchaProvider));
-
-    if (is_https_request()) {
-        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
-    }
 }
 
 start_causette_session(CAUSETTE_PUBLIC_PATH . '/');
@@ -331,7 +330,10 @@ $router->get('/documents', 'DocumentController@index');
 $router->post('/documents/upload', 'DocumentController@upload');
 $router->post('/documents/folder/create', 'DocumentController@createFolder');
 $router->post('/documents/folder/delete', 'DocumentController@deleteFolder');
+$router->post('/documents/folder/color', 'DocumentController@colorFolder');
 $router->post('/documents/move', 'DocumentController@move');
+$router->post('/documents/batch', 'DocumentController@batch');
+$router->post('/documents/rename', 'DocumentController@rename');
 $router->post('/documents/{id}/delete', 'DocumentController@delete');
 $router->get('/documents/{id}/download', 'DocumentController@download');
 $router->get('/documents/group-attachment/{id}/download', 'DocumentController@downloadGroupAttachment');
@@ -348,6 +350,7 @@ $router->get('/emojis/{filename}', 'EmojiController@serve');
 $router->get('/c/{chat_number}/delete', 'ChatController@deletePersonalByNumber');
 $router->post('/c/{chat_number}/delete', 'ChatController@deletePersonalByNumberConfirm');
 $router->get('/c/{chat_number}', 'ChatController@show');
+$router->get('/followed-threads', 'HomeController@followedThreads');
 $router->post('/api/bot/send', 'ApiKeyController@botSendMessage');
 $router->post('/api/messages', 'ChatController@sendMessage'); // also used by web
 $router->post('/api/messages/react', 'ChatController@reactMessage');
@@ -446,6 +449,7 @@ $router->post('/settings/notifications', 'HomeController@saveNotificationSetting
 $router->post('/settings/timezone', 'HomeController@saveTimezoneSettings');
 $router->post('/settings/preferences', 'HomeController@savePreferencesSettings');
 $router->post('/settings/invites/generate', 'HomeController@generateInvite');
+$router->post('/settings/invites/send', 'HomeController@sendInvites');
 $router->post('/settings/invites/delete', 'HomeController@deleteInvite');
 $router->post('/settings/sessions/exit', 'HomeController@exitSession');
 $router->post('/settings/2fa/totp/setup', 'HomeController@totpSetupBegin');
@@ -464,6 +468,7 @@ $router->group('/api', function($r) {
     $r->get('/chats/sidebar-custom-label', 'ApiController@getSidebarCustomLabel');
     $r->post('/chats/sidebar-custom-label', 'ApiController@saveSidebarCustomLabel');
     $r->post('/chats/notifications', 'ChatController@setConversationNotifications');
+    $r->post('/chats/unread', 'ChatController@markConversationUnread');
     $r->get('/chat/{chat_id}/draft', 'ChatController@getDraft');
     $r->post('/chat/{chat_id}/draft', 'ChatController@saveDraft');
     $r->get('/chat/{chat_id}/documents', 'ChatController@getChannelDocuments');
@@ -473,6 +478,9 @@ $router->group('/api', function($r) {
     $r->get('/threads/{message_id}', 'ChatController@getThread');
     $r->post('/threads/{message_id}', 'ChatController@replyToThread');
     $r->post('/threads/{message_id}/follow', 'ChatController@setThreadFollow');
+    $r->post('/threads/{message_id}/replies/{reply_id}/edit', 'ChatController@editThreadReply');
+    $r->post('/threads/{message_id}/replies/{reply_id}/delete', 'ChatController@deleteThreadReply');
+    $r->post('/threads/{message_id}/replies/{reply_id}/reaction', 'ChatController@setThreadReplyReaction');
     $r->get('/posts/search', 'ApiController@searchPosts');
     $r->get('/notifications', 'ApiController@getNotifications');
     $r->get('/invites', 'ApiController@getInvites');

@@ -86,9 +86,9 @@ $db->exec('DROP TABLE document_folders');
 $db->exec($tables['document_folders']);
 expectDocuments(ReactionSchemaUpgrade::apply('1.0.10', $version), 'The protected updater must provision folders for existing Documents libraries.');
 expectDocuments(Setting::get('database_version') === $version, 'The schema marker must advance.');
-$retained = Database::query('SELECT original_name, file_size, folder_id, content_verified FROM documents WHERE id = ?', [$legacyId])->fetch();
+    $retained = Database::query('SELECT original_name, display_name, file_size, folder_id, content_verified FROM documents WHERE id = ?', [$legacyId])->fetch();
 expectDocuments($retained->original_name === 'Retained file.pdf' && (int)$retained->file_size === 11 && $retained->folder_id === null
-    && (int)$retained->content_verified === 1, 'Existing files must keep their metadata and validation status and stay at the root.');
+    && $retained->display_name === null && (int)$retained->content_verified === 1, 'Existing files must keep their metadata and validation status and stay unnamed at the root.');
 $db->exec("INSERT INTO document_folders (name) VALUES ('Fixture folder')");
 $folderId = (int)$db->lastInsertId();
 Database::query('UPDATE documents SET folder_id = ? WHERE id = ?', [$folderId, $legacyId]);
@@ -153,6 +153,23 @@ try {
         'Shared PDFs expose an opt-in preview on their protected download route.');
     $theirs = array_column(Documents::sharedFiles(2, '', '', 1), 'can_delete', 'id');
     expectDocuments($theirs === [$shared => true, $protected => false], 'The peer permission must be computed per file.');
+    expectDocuments(Documents::rename(2, $shared, 'Peer tries to rename') === 'documents_rename_forbidden',
+        'Other members may delete this document but cannot rename it.');
+    expectDocuments(Documents::rename(4, $protected, 'Banned account') === 'documents_not_found', 'A banned account cannot rename.');
+    expectDocuments(Documents::rename(1, $expired, 'Expired document') === 'documents_not_found', 'An expired document cannot be renamed.');
+    expectDocuments(Documents::rename(1, $protected, "Bad\0label") === 'documents_invalid_display_name'
+        && Documents::rename(1, $protected, str_repeat('é', 256)) === 'documents_invalid_display_name', 'Invalid text is refused.');
+    expectDocuments(Documents::rename(1, $protected, '  Review 50%_complete  ') === null, 'The owner can apply a display name.');
+    $renamed = Documents::sharedFiles(2, '%_complete', 'pdf', 1);
+    expectDocuments(count($renamed) === 1 && $renamed[0]['id'] === $protected && $renamed[0]['display_name'] === 'Review 50%_complete',
+        'A display name is trimmed, searchable, and shown to other members.');
+    expectDocuments(Documents::sharedFiles(2, 'fixture0.pdf', 'pdf', 1)[0]['id'] === $protected,
+        'The original filename remains searchable.');
+    $download = Documents::download(2, $protected);
+    expectDocuments($download !== null && $download['name'] === 'fixture0.pdf', 'Download retains the original filename.');
+    fclose($download['stream']);
+    expectDocuments(Documents::rename(3, $protected, '') === null && Documents::sharedFiles(2, 'Review', '', 1) === [],
+        'An administrator can clear the custom name.');
     expectDocuments(Documents::download(4, $protected) === null, 'A banned account cannot download a shared file.');
     expectDocuments(Documents::delete(2, $protected) === 'documents_delete_forbidden', 'A peer cannot delete a protected file.');
     expectDocuments(Documents::delete(2, $shared) === null && !is_file($storage . '/documents/' . $shared), 'A peer can delete an opted-in file.');
@@ -163,13 +180,22 @@ try {
 
     $folder = Documents::createFolder(1, '  Project notes  ');
     expectDocuments(is_int($folder) && Documents::folders(1) === [
-        ['id' => $folder, 'name' => 'Project notes', 'can_delete' => true],
+        ['id' => $folder, 'name' => 'Project notes', 'color' => 'default', 'can_manage' => true],
     ], 'Members can create folders at the library root.');
     $anotherFolder = Documents::createFolder(2, 'Archive');
     expectDocuments(is_int($anotherFolder) && Documents::folders(2) === [
-        ['id' => $anotherFolder, 'name' => 'Archive', 'can_delete' => true],
-        ['id' => $folder, 'name' => 'Project notes', 'can_delete' => false],
+        ['id' => $anotherFolder, 'name' => 'Archive', 'color' => 'default', 'can_manage' => true],
+        ['id' => $folder, 'name' => 'Project notes', 'color' => 'default', 'can_manage' => false],
     ], 'Folders are shared and only their creator or an administrator can delete them.');
+    expectDocuments(Documents::colorFolder(2, $folder, 'rose') === 'documents_folder_color_forbidden'
+        && Documents::colorFolder(4, $folder, 'rose') === 'documents_folder_not_found'
+        && Documents::colorFolder(1, $folder, 'url(bad)') === 'documents_invalid_folder_color',
+        'Folder colors reject other members, banned viewers and unsupported values.');
+    expectDocuments(Documents::colorFolder(1, $folder, 'violet') === null
+        && Documents::colorFolder(1, $folder, 'violet') === null
+        && Documents::folders(2)[1]['color'] === 'violet', 'The creator can save a color visible to other members.');
+    expectDocuments(Documents::colorFolder(3, $folder, 'default') === null
+        && Documents::folders(2)[1]['color'] === 'default', 'An administrator can restore the default.');
     expectDocuments(Documents::createFolder(2, 'project notes') === 'documents_folder_exists'
         && Documents::createFolder(2, '   ') === 'documents_invalid_folder_name'
         && Documents::createFolder(2, str_repeat('é', 101)) === 'documents_invalid_folder_name',
@@ -263,6 +289,87 @@ try {
             && str_ends_with($clip[0]['preview_url'] ?? '', '?preview=1'),
             'Both MKV and WebM appear in the video filter with a protected preview.');
     }
+
+    $batchFolder = Documents::createFolder(1, 'Batch folder');
+    expectDocuments(is_int($batchFolder), 'Create a destination for the batch.');
+    $eligible = str_repeat('a', 31) . '1';
+    $restricted = str_repeat('a', 31) . '2';
+    $payloads = [$eligible => 'First PDF bytes', $restricted => 'Second PDF bytes'];
+    foreach ($payloads as $id => $bytes) {
+        $owner = $id === $eligible ? 2 : 1;
+        $name = $id === $eligible ? 'Résumé.pdf' : 'résumé.pdf';
+        Database::query('INSERT INTO documents (id, owner_id, original_name, file_extension, file_size, allow_member_delete)
+            VALUES (?, ?, ?, ?, ?, ?)', [$id, $owner, $name, 'pdf', strlen($bytes), (int)($id === $eligible)]);
+        file_put_contents($storage . '/documents/' . $id, $bytes);
+    }
+    $batch = array_keys($payloads);
+    expectDocuments(is_callable([Documents::class, 'moveBatch'])
+        && Documents::moveBatch(2, $batch, $batchFolder) === 'documents_move_forbidden',
+        'The batch move rejects a selection containing an item owned by someone else.');
+    expectDocuments(Database::query('SELECT folder_id FROM documents WHERE id = ?', [$eligible])->fetchColumn() === null,
+        'Rejecting a batch move leaves its authorized items at their prior location.');
+    expectDocuments(Documents::moveBatch(3, $batch, 1000000) === 'documents_folder_not_found'
+        && Documents::moveBatch(3, $batch, $batchFolder) === null
+        && count(Documents::sharedFiles(2, '', '', 1, $batchFolder)) === 2
+        && Documents::moveBatch(3, $batch, $batchFolder) === null,
+        'An admin can move the selection to an existing folder and safely retry.');
+
+    expectDocuments(Documents::downloadBatch(4, $batch) === 'documents_not_found'
+        && Documents::downloadBatch(2, [$eligible, str_repeat('f', 32)]) === 'documents_not_found',
+        'Bans and unavailable items prevent opening the full archive.');
+    expectDocuments(Documents::downloadBatch(2, [$eligible, $eligible]) === 'documents_invalid_options',
+        'Repeat IDs are rejected before creating an archive.');
+    expectDocuments(Documents::downloadBatch(2, array_fill(0, Documents::PAGE_SIZE + 1, $eligible)) === 'documents_batch_limit',
+        'An oversized selection is rejected before resolving IDs.');
+    Database::query('UPDATE documents SET file_size = ? WHERE id = ?', [Documents::MAX_DOWNLOAD_BYTES, $restricted]);
+    expectDocuments(Documents::downloadBatch(2, $batch) === 'documents_batch_bytes',
+        'The combined byte limit is checked before any file is opened.');
+    Database::query('UPDATE documents SET file_size = ? WHERE id = ?', [strlen($payloads[$restricted]), $restricted]);
+    $restrictedPath = $storage . '/documents/' . $restricted;
+    rename($restrictedPath, $restrictedPath . '.fixture');
+    try {
+        expectDocuments(Documents::downloadBatch(2, $batch) === 'documents_archive_failed',
+            'A missing physical file prevents streaming any part of the archive.');
+    } finally {
+        rename($restrictedPath . '.fixture', $restrictedPath);
+    }
+    $archive = Documents::downloadBatch(2, $batch);
+    expectDocuments(!is_string($archive), 'An ordinary member can download the whole shared selection.');
+    $zip = implode('', iterator_to_array($archive->chunks(), false));
+    expectDocuments(strlen($zip) === $archive->size() && str_ends_with($zip, "\0\0"),
+        'Archive content and declared length match.');
+    $end = unpack('Vsignature/vdisk/vdirectoryDisk/vdiskEntries/ventries/VdirectorySize/VdirectoryOffset/vcommentSize', substr($zip, -22));
+    expectDocuments($end['signature'] === 0x06054b50 && $end['entries'] === 2,
+        'The ZIP central directory describes two entries.');
+    $offset = $end['directoryOffset'];
+    $names = [];
+    foreach ($payloads as $bytes) {
+        $entry = unpack('Vsignature/vmadeBy/vneeded/vflags/vmethod/vtime/vdate/Vcrc/Vstored/Voriginal/vname', substr($zip, $offset, 30));
+        $name = substr($zip, $offset + 46, $entry['name']);
+        $localOffset = unpack('V', substr($zip, $offset + 42, 4))[1];
+        expectDocuments($entry['signature'] === 0x02014b50 && $entry['crc'] === crc32($bytes)
+            && $entry['stored'] === strlen($bytes) && substr($zip, $localOffset + 30 + $entry['name'], $entry['stored']) === $bytes,
+            'Each central directory entry points to the original document bytes.');
+        $names[] = $name;
+        $offset += 46 + $entry['name'];
+    }
+    expectDocuments($names === ['Résumé.pdf', 'résumé (2).pdf'], 'Unicode names and case-insensitive collisions are preserved safely.');
+    unset($archive);
+
+    expectDocuments(Documents::deleteBatch(2, $batch) === 'documents_delete_forbidden'
+        && is_file($storage . '/documents/' . $eligible)
+        && is_file($storage . '/documents/' . $restricted),
+        'Delete preflights every item before removing any files.');
+    Database::query('UPDATE documents SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE id = ?', [$restricted]);
+    expectDocuments(Documents::deleteBatch(3, $batch) === 'documents_not_found'
+        && Documents::downloadBatch(3, $batch) === 'documents_not_found'
+        && is_file($storage . '/documents/' . $eligible), 'An expired selection cannot produce a partial deletion or archive.');
+    Database::query('UPDATE documents SET expires_at = NULL WHERE id = ?', [$restricted]);
+    expectDocuments(Documents::deleteBatch(3, $batch) === null
+        && Documents::sharedFiles(2, '', '', 1, $batchFolder) === []
+        && !file_exists($storage . '/documents/' . $eligible)
+        && !file_exists($storage . '/documents/' . $restricted),
+        'An admin can remove the selected records and private bytes.');
 } finally {
     foreach (glob($storage . '/documents/*') ?: [] as $path) {
         unlink($path);

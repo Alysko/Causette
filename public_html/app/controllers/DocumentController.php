@@ -54,6 +54,8 @@ class DocumentController extends Controller
             'folderId' => $folderId,
             'allowedExtensions' => Attachment::acceptedExtensions(),
             'maxFileSizeBytes' => Attachment::maxFileSizeBytes(),
+            'maxUploadFiles' => Documents::uploadFileLimit(),
+            'maxUploadBatchBytes' => Documents::uploadBatchBytes(),
             'documentQuery' => $query,
             'documentType' => $type,
             'documentGroup' => $groupId === null ? $group : (string)$groupId,
@@ -71,10 +73,11 @@ class DocumentController extends Controller
         $expiresAfter = $ephemeral && is_string($duration) ? (Documents::EXPIRATION_SECONDS[$duration] ?? null) : null;
         $allowMemberDelete = self::option('allow_member_delete', '0');
         $file = $_FILES['file'] ?? [];
+        $multiple = is_array($file['error'] ?? null) && count($file['error']) > 1;
         $error = $ephemeral === null || ($ephemeral && $expiresAfter === null) || $allowMemberDelete === null
             ? 'documents_invalid_options'
-            : Documents::upload((int)$viewer->id, is_array($file) ? $file : [], $expiresAfter, $allowMemberDelete);
-        $this->finish($error, 'documents_uploaded', '/documents');
+            : Documents::uploadMultipart((int)$viewer->id, is_array($file) ? $file : [], $expiresAfter, $allowMemberDelete);
+        $this->finish($error, $multiple ? 'documents_uploaded_many' : 'documents_uploaded', '/documents');
     }
 
     public function delete(array $params): void
@@ -106,6 +109,20 @@ class DocumentController extends Controller
         $this->finish($error, 'documents_folder_deleted', '/documents');
     }
 
+    public function colorFolder(): void
+    {
+        $viewer = $this->requireViewer();
+        Auth::csrfValidate();
+        $folderId = self::folderId($_POST['folder'] ?? null);
+        $color = $_POST['color'] ?? null;
+        $error = match (true) {
+            $folderId === null => 'documents_folder_not_found',
+            !is_string($color) => 'documents_invalid_folder_color',
+            default => Documents::colorFolder((int)$viewer->id, $folderId, $color),
+        };
+        $this->finish($error, 'documents_folder_color_saved', self::folderPath(self::folderId($_POST['source_folder'] ?? null)));
+    }
+
     public function move(): void
     {
         $viewer = $this->requireViewer();
@@ -119,6 +136,70 @@ class DocumentController extends Controller
             default => Documents::move((int)$viewer->id, $id, $folderId),
         };
         $this->finish($error, 'documents_moved', self::folderPath(self::folderId($_POST['source_folder'] ?? null)));
+    }
+
+    public function batch(): void
+    {
+        $viewer = $this->requireViewer();
+        Auth::csrfValidate();
+        $viewerId = (int)$viewer->id;
+        $path = self::folderPath(self::folderId($_POST['source_folder'] ?? null));
+        $ids = $_POST['documents'] ?? null;
+        if (!is_array($ids)) {
+            $this->finish('documents_invalid_options', '', $path);
+        }
+        switch ($_POST['action'] ?? null) {
+            case 'move':
+                $destination = $_POST['folder'] ?? null;
+                $folderId = self::folderId($destination);
+                $error = $destination !== '0' && $folderId === null
+                    ? 'documents_folder_not_found' : Documents::moveBatch($viewerId, $ids, $folderId);
+                $this->finish($error, 'documents_moved_many', $path);
+            case 'delete':
+                $this->finish(Documents::deleteBatch($viewerId, $ids), 'documents_deleted_many', $path);
+            case 'download':
+                $archive = Documents::downloadBatch($viewerId, $ids);
+                if (is_string($archive)) {
+                    $this->finish($archive, '', $path);
+                }
+                $output = fopen('php://output', 'wb');
+                if ($output === false) {
+                    $this->finish('documents_archive_failed', '', $path);
+                }
+                AttachmentController::sendDocumentHeaders('application/zip', 'Causette-documents.zip', false);
+                header('Content-Length: ' . $archive->size());
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+                try {
+                    foreach ($archive->chunks() as $chunk) {
+                        if (fwrite($output, $chunk) !== strlen($chunk)) {
+                            throw new RuntimeException('Could not write the document archive chunk.');
+                        }
+                    }
+                } catch (RuntimeException) {
+                    error_log('Could not complete the document archive download.');
+                } finally {
+                    fclose($output);
+                }
+                exit;
+            default:
+                $this->finish('documents_invalid_options', '', $path);
+        }
+    }
+
+    public function rename(): void
+    {
+        $viewer = $this->requireViewer();
+        Auth::csrfValidate();
+        $id = $_POST['document'] ?? null;
+        $name = $_POST['display_name'] ?? null;
+        $error = match (true) {
+            !is_string($id) => 'documents_not_found',
+            !is_string($name) => 'documents_invalid_display_name',
+            default => Documents::rename((int)$viewer->id, $id, $name),
+        };
+        $this->finish($error, 'documents_renamed', self::folderPath(self::folderId($_POST['source_folder'] ?? null)));
     }
 
     public function download(array $params): void

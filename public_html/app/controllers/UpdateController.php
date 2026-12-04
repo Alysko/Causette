@@ -56,6 +56,10 @@ class UpdateController extends Controller
                 && version_compare($version, ReactionSchemaUpgrade::DOCUMENTS_TARGET, '<'),
             'documentFoldersUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::DOCUMENT_FOLDERS_TARGET, '>=')
                 && version_compare($version, ReactionSchemaUpgrade::DOCUMENT_FOLDERS_TARGET, '<'),
+            'conversationActionsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::CONVERSATION_ACTIONS_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::CONVERSATION_ACTIONS_TARGET, '<'),
+            'documentFolderColorsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::DOCUMENT_FOLDER_COLORS_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::DOCUMENT_FOLDER_COLORS_TARGET, '<'),
         ]);
     }
 

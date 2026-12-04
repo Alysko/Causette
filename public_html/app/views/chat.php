@@ -106,6 +106,7 @@ if ($isGroupChat && $isGroupMember) {
 }
 $canManageGroupSettings = $isGroupChat && ($isGroupOwner || $isCurrentUserAdmin);
 $canModerateMembers = $isGroupChat && $isGroupMember && ($isGroupOwner || $isGroupModerator || $isCurrentUserAdmin);
+$canManagePins = $isPersonalChat || ($isGroupMember && ($isGroupOwner || $isGroupModerator));
 $canAddUsers = $isGroupChat && $canManageGroupSettings && $isGroupMember;
 $canSetConversationNotifications = $isPersonalChat || $isGroupMember;
 $hasChatActions = $canSetConversationNotifications || ($isGroupChat && $isCurrentUserAdmin) || $canReportChat;
@@ -185,6 +186,7 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
             </button>
             <div id="chat-header-menu" class="hidden absolute top-full left-0 mt-2 min-w-44 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 z-30">
                 <?php if ($canSetConversationNotifications): ?>
+                    <button type="button" data-chat-action="mark-unread" class="w-full text-left text-sm px-3 py-2 rounded-lg hover:bg-zinc-800"><?= $tr('ui.mark_conversation_unread') ?></button>
                     <?php $notificationMode = ConversationNotifications::mode((int)$chat->id, (int)$currentUserId); ?>
                     <div class="px-3 py-2 text-sm">
                         <label for="chat-notification-mode" class="block"><?= $tr('ui.chat_notification_mode') ?></label>
@@ -440,7 +442,7 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                     <i class="fa-solid fa-highlighter" aria-hidden="true"></i>
                     <span class="hidden md:inline"><?= $chatLabel('goto_pin') ?></span>
                 </button>
-                <button type="button" id="pinned-message-unpin" class="inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-200" title="<?= $chatLabel('unpin') ?>" aria-label="<?= $chatLabel('unpin') ?>">
+                <button type="button" id="pinned-message-unpin" class="items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-200<?= $canManagePins ? '' : ' hidden' ?>"<?= $canManagePins ? '' : ' disabled' ?> title="<?= $chatLabel('unpin') ?>" aria-label="<?= $chatLabel('unpin') ?>">
                     <i class="fa-solid fa-thumbtack-slash" aria-hidden="true"></i>
                     <span class="hidden md:inline"><?= $chatLabel('unpin') ?></span>
                 </button>
@@ -1057,7 +1059,10 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
             <div id="attachments-empty" class="text-sm text-zinc-400 border border-dashed border-zinc-700 rounded-xl px-4 py-6 text-center"><?= $tr('ui.no_attachments_yet_click_select_files') ?></div>
             <div id="attachments-list" class="hidden grid grid-cols-2 md:grid-cols-4 gap-3"></div>
             <div id="attachment-upload-progress" class="hidden mt-2 text-sm text-zinc-300">
-                <p id="attachment-upload-status" role="status"></p>
+                <div class="flex items-center gap-2">
+                    <span id="attachment-processing-art" class="hidden" aria-hidden="true"></span>
+                    <p id="attachment-upload-status" role="status"></p>
+                </div>
                 <progress id="attachment-upload-meter" class="upload-meter" max="100" aria-label="<?= $tr('browser.attachment_uploading') ?>"></progress>
             </div>
             <p id="attachment-upload-error" role="alert" class="hidden mt-2 text-sm text-red-300"></p>

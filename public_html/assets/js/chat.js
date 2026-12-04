@@ -5,7 +5,7 @@ let openReactionPickerMessageId = 0;
 const renderedMessageTimelines = new WeakMap();
 const outgoingMessagePreviews = new WeakMap();
 const submittingMessageForms = new WeakSet();
-const uploadingAttachmentForms = new WeakSet();
+const uploadingAttachmentForms = new WeakMap();
 const quotedMessageDrafts = new WeakMap();
 const expandedSystemEventGroupsByChat = new Map();
 let pendingPinReplaceMessageId = 0;
@@ -607,7 +607,7 @@ function renderReactionPickerMarkup(messageId) {
     return `<div class="hidden js-reaction-picker mb-2" data-reaction-picker-for="${Number(messageId)}"></div>`;
 }
 
-function showReactionPalette(picker, targetId, kind) {
+function showReactionPalette(picker, targetId, kind, selectReaction = null) {
     if (!picker.firstElementChild) {
         const palette = document.createElement('div');
         palette.className = 'reaction-palette';
@@ -647,7 +647,9 @@ function showReactionPalette(picker, targetId, kind) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'reaction-palette__option';
-                if (kind === 'post') {
+                if (selectReaction) {
+                    button.addEventListener('click', () => selectReaction(code));
+                } else if (kind === 'post') {
                     button.classList.add('js-profile-post-reaction-option');
                     button.dataset.postId = String(targetId);
                 } else {
@@ -1988,8 +1990,13 @@ function syncChatAttachmentComposer() {
     const form = document.getElementById('message-form');
     const input = document.getElementById('message-input');
     const send = form?.querySelector('button[type="submit"]');
-    if (input) input.required = !input.disabled && pendingAttachments.length === 0;
-    if (send) send.disabled = currentChat?.can_send_messages === false || uploadingAttachmentForms.has(form);
+    if (input) input.required = !input.disabled && pendingAttachments.length === 0 && !uploadingAttachmentForms.has(form);
+    if (send) send.disabled = currentChat?.can_send_messages === false;
+}
+
+function setAttachmentsDrawerOpen(drawer, toggle, isOpen) {
+    drawer?.classList.toggle('hidden', !isOpen);
+    toggle?.setAttribute('aria-expanded', String(isOpen));
 }
 
 function renderPendingAttachmentList() {
@@ -2100,6 +2107,7 @@ async function uploadAttachmentFile(file, chat, sourceInput, onProgress, signal)
 
     pendingAttachments.push(normalized);
     renderPendingAttachmentList();
+    return true;
 }
 
 async function deletePendingAttachment(attachmentId) {
@@ -2153,6 +2161,8 @@ async function updatePendingAttachmentExpiry(attachmentId, expirySeconds) {
 function bindAttachmentsDrawer() {
     const chatView = document.getElementById('chat-view');
     const form = document.getElementById('message-form');
+    const composer = document.getElementById('message-input');
+    const quote = document.getElementById('quoted-message-id');
     const toggle = document.getElementById('attachments-toggle');
     const drawer = document.getElementById('attachments-drawer');
     const input = document.getElementById('attachments-file-input');
@@ -2161,15 +2171,13 @@ function bindAttachmentsDrawer() {
     const progress = document.getElementById('attachment-upload-progress');
     const meter = document.getElementById('attachment-upload-meter');
     const status = document.getElementById('attachment-upload-status');
+    const processingArt = document.getElementById('attachment-processing-art');
     const emojiDrawer = document.getElementById('emoji-drawer');
     const emojiToggle = document.getElementById('emoji-toggle');
 
     if (!chatView || !form || !toggle || !drawer || !input || !selectButton || !list) return;
 
-    const setOpenState = (isOpen) => {
-        drawer.classList.toggle('hidden', !isOpen);
-        toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    };
+    const setOpenState = (isOpen) => setAttachmentsDrawerOpen(drawer, toggle, isOpen);
 
     renderPendingAttachmentList();
 
@@ -2191,6 +2199,19 @@ function bindAttachmentsDrawer() {
     const canAcceptFiles = (chat) => isCurrentChatView(chat, input) && chat.can_send_messages !== false
         && !uploadingAttachmentForms.has(form) && !submittingMessageForms.has(form);
 
+    let queuedSend = null;
+    let uploadStatus = 'attachment_uploading';
+    const renderUploadStatus = () => {
+        const label = uiText(queuedSend ? 'attachment_send_after_upload' : uploadStatus);
+        if (status && status.textContent !== label) status.textContent = label;
+    };
+    const cancelQueuedSend = () => {
+        if (!queuedSend) return;
+        queuedSend = null;
+        renderUploadStatus();
+    };
+    composer?.addEventListener('input', cancelQueuedSend);
+
     const uploadFiles = async (files) => {
         const chat = currentChat;
         if (!files?.length || !canAcceptFiles(chat)) return;
@@ -2203,29 +2224,41 @@ function bindAttachmentsDrawer() {
             displayAttachmentUploadError(uiText('attachment_batch_too_large'));
             return;
         }
+        if (!filesMatchAcceptedExtensions(files, input.accept)) {
+            displayAttachmentUploadError(uiText('attachment_invalid_type'));
+            return;
+        }
 
-        uploadingAttachmentForms.add(form);
+        uploadingAttachmentForms.set(form, () => {
+            queuedSend = { text: composer.value, quote: quote?.value };
+            setOpenState(true);
+            renderUploadStatus();
+        });
         selectButton.disabled = true;
         progress?.classList.remove('hidden');
         syncChatAttachmentComposer();
         const batch = Array.from(files, file => ({ file, bytes: Math.max(1, file.size) }));
         const total = batch.reduce((sum, item) => sum + item.bytes, 0);
         let sent = 0;
+        let accepted = 0;
         const request = new AbortController();
         const canContinue = () => !request.signal.aborted && isCurrentChatView(chat, input) && chat.can_send_messages !== false;
         const unregister = window.registerRouteLifecycleHook?.('before', () => request.abort());
         try {
             for (const { file, bytes } of batch) {
                 if (!canContinue()) break;
-                const update = (fraction, processing = false) => {
-                    if (!canContinue() || !meter || !status) return;
-                    if (fraction === null) meter.removeAttribute('value');
-                    else meter.value = 100 * (sent + fraction * bytes) / total;
-                    const label = uiText(processing ? 'attachment_processing' : 'attachment_uploading');
-                    if (status.textContent !== label) status.textContent = label;
+                const update = (fraction, uploadFinished = false) => {
+                    if (!canContinue()) return;
+                    const processing = uploadFinished || fraction === 1;
+                    if (fraction === null) meter?.removeAttribute('value');
+                    else if (meter) meter.value = 100 * (sent + fraction * bytes) / total;
+                    meter?.classList.toggle('hidden', processing);
+                    processingArt?.classList.toggle('hidden', !processing);
+                    uploadStatus = processing ? 'attachment_processing' : 'attachment_uploading';
+                    renderUploadStatus();
                 };
                 update(0);
-                await uploadAttachmentFile(file, chat, input, update, request.signal);
+                if (await uploadAttachmentFile(file, chat, input, update, request.signal)) accepted++;
                 sent += bytes;
             }
         } catch {
@@ -2235,7 +2268,13 @@ function bindAttachmentsDrawer() {
             uploadingAttachmentForms.delete(form);
             selectButton.disabled = false;
             progress?.classList.add('hidden');
+            processingArt?.classList.add('hidden');
             if (isCurrentChatView(chat, input)) syncChatAttachmentComposer();
+            const send = queuedSend;
+            queuedSend = null;
+            if (accepted === batch.length && canContinue() && send && composer.value === send.text && quote?.value === send.quote) {
+                form.requestSubmit();
+            }
         }
     };
 
@@ -2267,6 +2306,7 @@ function bindAttachmentsDrawer() {
         const deleteButton = event.target.closest('[data-attachment-delete]');
         if (!deleteButton) return;
         event.preventDefault();
+        cancelQueuedSend();
         deletePendingAttachment(deleteButton.getAttribute('data-attachment-delete')).catch(() => {
             showToast(uiText('unable_to_delete_attachment'), 'error');
         });
@@ -2277,6 +2317,7 @@ function bindAttachmentsDrawer() {
         if (!select) return;
         const attachmentId = Number(select.getAttribute('data-attachment-expiry') || 0);
         const expirySeconds = Number(select.value || 0);
+        cancelQueuedSend();
         updatePendingAttachmentExpiry(attachmentId, expirySeconds).catch(() => {
             showToast(uiText('unable_to_update_attachment_expiry'), 'error');
         });
@@ -2285,6 +2326,7 @@ function bindAttachmentsDrawer() {
     document.addEventListener('click', (event) => {
         if (drawer.classList.contains('hidden')) return;
         if (drawer.contains(event.target) || toggle.contains(event.target)) return;
+        if (pendingAttachments.length || uploadingAttachmentForms.has(form)) return;
         setOpenState(false);
     });
 
@@ -2346,6 +2388,7 @@ const SIDEBAR_MODE_LOCALSTORAGE_KEY = 'prologue.sidebar.chatMode';
 
 let sidebarChatsCache = [];
 let sidebarRenderSignature = '';
+let sidebarUnreadRevision = 0;
 let sidebarCustomChatNumbers = [];
 let sidebarCustomConfigLoaded = false;
 let sidebarMode = 'all';
@@ -2420,8 +2463,12 @@ function updateSidebarCustomCount() {
     });
 }
 
+function isSidebarChatUnread(chat) {
+    return chat.manually_unread === true || Number(chat.unread_count || 0) > 0;
+}
+
 function getSidebarUnreadFlags() {
-    const hasUnreadIn = (items) => items.some((chat) => Number(chat?.unread_count || 0) > 0);
+    const hasUnreadIn = (items) => items.some(isSidebarChatUnread);
     const customChatNumbers = new Set(sidebarCustomChatNumbers);
 
     return {
@@ -2614,6 +2661,12 @@ function buildSidebarChatNode(chat, options = {}) {
         unreadBadge.className = 'ml-auto min-w-[1.25rem] h-5 px-1 rounded-full bg-emerald-600 text-white text-xs inline-flex items-center justify-center';
         unreadBadge.textContent = String(formatCountBadgeValue(unreadCount));
         primaryLine.appendChild(unreadBadge);
+    } else if (chat.manually_unread === true) {
+        const unreadMarker = document.createElement('span');
+        unreadMarker.className = 'ml-auto size-2 shrink-0 rounded-full bg-emerald-500';
+        unreadMarker.setAttribute('role', 'img');
+        unreadMarker.setAttribute('aria-label', uiText('conversation_marked_unread'));
+        primaryLine.appendChild(unreadMarker);
     }
 
     const secondary = document.createElement('div');
@@ -2627,7 +2680,7 @@ function buildSidebarChatNode(chat, options = {}) {
 
 function getVisibleSidebarChats() {
     if (sidebarMode === 'unread') {
-        return sidebarChatsCache.filter((chat) => Number(chat.unread_count) > 0);
+        return sidebarChatsCache.filter(isSidebarChatUnread);
     }
 
     if (sidebarMode === 'pm') {
@@ -2699,8 +2752,8 @@ function renderSidebarList() {
 
     let chats = getVisibleSidebarChats();
     const groupUnread = sidebarMode === 'all' && document.documentElement?.dataset?.unreadGrouping === 'separate';
-    const unread = groupUnread ? chats.filter(chat => Number(chat.unread_count) > 0) : [];
-    if (unread.length) chats = [...unread, ...chats.filter(chat => !(Number(chat.unread_count) > 0))];
+    const unread = groupUnread ? chats.filter(isSidebarChatUnread) : [];
+    if (unread.length) chats = [...unread, ...chats.filter(chat => !isSidebarChatUnread(chat))];
     const signature = JSON.stringify([sidebarMode, sidebarCustomChatNumbers, groupUnread, chats]);
     if (signature === sidebarRenderSignature) return;
 
@@ -3047,6 +3100,7 @@ function showSidebarCustomContextMenu(event, chatNumber) {
     const canAddToCustom = !inCustomList && sidebarCustomChatNumbers.length < SIDEBAR_CUSTOM_MAX_ITEMS;
 
     setSidebarContextMenuButtonVisibility('open', Boolean(chat));
+    setSidebarContextMenuButtonVisibility('mark-unread', Boolean(chat) && chat.manually_unread !== true);
     setSidebarContextMenuButtonVisibility('add', canAddToCustom);
     setSidebarContextMenuButtonVisibility('copy-link', isGroup);
     setSidebarContextMenuButtonVisibility('copy-number', isGroup);
@@ -3062,6 +3116,28 @@ function showSidebarCustomContextMenu(event, chatNumber) {
     const maxTop = window.innerHeight - rect.height - 8;
     customMenu.style.left = `${Math.max(8, Math.min(event.clientX, maxLeft))}px`;
     customMenu.style.top = `${Math.max(8, Math.min(event.clientY, maxTop))}px`;
+}
+
+async function markConversationUnread(chatId) {
+    const id = Number(chatId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    try {
+        const response = await postForm('/api/chats/unread', {
+            csrf_token: getCsrfToken(), chat_id: id,
+        }, {timeoutMs: 15000});
+        if (response?.manually_unread !== true) {
+            showToast(uiText('unable_to_complete_action'), 'error');
+            return;
+        }
+        sidebarUnreadRevision++;
+        const chat = sidebarChatsCache.find(item => Number(item.id) === id);
+        if (chat) chat.manually_unread = true;
+        updateSidebarModeButtons();
+        if (!sidebarIsDraggingCustom) renderSidebarList();
+        showToast(uiText('conversation_marked_unread'), 'success');
+    } catch {
+        showToast(uiText('unable_to_complete_action'), 'error');
+    }
 }
 
 function bindSidebarCustomMenu() {
@@ -3089,6 +3165,10 @@ function bindSidebarCustomMenu() {
         try {
             if (action === 'open') {
                 window.open(appPath(`/c/${formatNumber(chatNumber)}`), '_blank', 'noopener');
+            } else if (action === 'mark-unread') {
+                hideSidebarCustomContextMenu();
+                await markConversationUnread(chat.id);
+                return;
             } else if (action === 'add') {
                 await addChatToCustomSidebar(chatNumber);
             } else if (action === 'copy-link') {
@@ -3273,8 +3353,10 @@ async function loadSidebarChats() {
         sidebarModeInitialized = true;
     }
 
+    const unreadRevision = sidebarUnreadRevision;
     const res = await fetch(appPath('/api/chats'));
     const data = await res.json();
+    if (unreadRevision !== sidebarUnreadRevision) return;
     const chats = Array.isArray(data.chats) ? data.chats : [];
 
     sidebarChatsCache = chats;
@@ -4183,9 +4265,7 @@ async function submitChatMessage(form) {
     const quoteInput = document.getElementById('quoted-message-id');
     const draft = input?.value ?? '';
     const content = draft.trim();
-    const attachments = [...pendingAttachments];
-    if (!input || !chat || !timeline || submittingMessageForms.has(form) || uploadingAttachmentForms.has(form)
-        || (!content && !attachments.length)) return;
+    if (!input || !chat || !timeline || submittingMessageForms.has(form)) return;
     if (!isCurrentChatView(chat, form)) {
         showToast(uiText('chat_context_changed'), 'error');
         return;
@@ -4198,6 +4278,13 @@ async function submitChatMessage(form) {
         showToast(getPersonalChatMessageRestrictionToast(chat.message_restriction_reason), 'error');
         return;
     }
+    const queueSend = uploadingAttachmentForms.get(form);
+    if (queueSend) {
+        queueSend();
+        return;
+    }
+    const attachments = [...pendingAttachments];
+    if (!content && !attachments.length) return;
     if (errorBox) {
         errorBox.textContent = '';
         errorBox.classList.add('hidden');
@@ -4277,6 +4364,9 @@ async function submitChatMessage(form) {
     }
     pendingAttachments = pendingAttachments.filter(item => !ids.has(item.id));
     renderPendingAttachmentList();
+    if (attachments.length && pendingAttachments.length === 0) {
+        setAttachmentsDrawerOpen(document.getElementById('attachments-drawer'), document.getElementById('attachments-toggle'), false);
+    }
     if (String(quoteInput?.value || '') === quoteId) clearQuoteDraft();
     void pollMessages().catch(() => {});
     void loadSidebarChats().catch(() => {});
@@ -5510,7 +5600,9 @@ function bindChannelDialogs(chatView) {
                 const row = document.createElement('li');
                 const link = document.createElement('a');
                 const icon = document.createElement('i');
-                link.href = `${documents.dataset.messagePath}?msg=${file.message_id}`;
+                const search = Number.isSafeInteger(file.thread_reply_id) && file.thread_reply_id > 0
+                    ? `?thread=${file.message_id}&reply=${file.thread_reply_id}` : `?msg=${file.message_id}`;
+                link.href = documents.dataset.messagePath + search;
                 icon.className = 'fa-solid fa-file mr-2 text-zinc-400';
                 icon.setAttribute('aria-hidden', 'true');
                 link.append(icon, document.createTextNode(file.name.trim() === '' ? documents.dataset.fallbackName : file.name));

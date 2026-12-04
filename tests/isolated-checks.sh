@@ -3,8 +3,8 @@ set -eu
 
 run_php_checks() {
     for name in chat-bootstrap mfa-delivery installer-authorization installer-keys \
-        update-authorization password-reset-request message-response message-mutation message-search-filters reaction-catalog attachment-access poll-draft call-video-preferences composer-draft composer-draft-schema documents-schema documents-view \
-        request-origin web-push-delivery push-subscription-policy localization localization-surfaces display-theme error-localization notification-localization \
+        update-authorization password-reset-request message-response message-mutation message-search-filters reaction-catalog attachment-access poll-draft call-video-preferences composer-draft composer-draft-schema documents-schema documents-view conversation-unread \
+        followed-threads thread-media-schema request-origin web-push-delivery push-subscription-policy localization localization-surfaces display-theme error-localization notification-localization \
         smtp-test-localization call-history-localization settings-autosave; do
         php -d session.save_path=/tmp "/tmp/project/tests/$name.test.php"
     done
@@ -38,7 +38,7 @@ CREATE USER 'causette_fixture'@'localhost' IDENTIFIED BY 'fixture-only-database-
 GRANT ALL PRIVILEGES ON causette_recovery_fixture.* TO 'causette_fixture'@'localhost';
 SQL
     export CAUSETTE_RECOVERY_FIXTURE=1
-    for entry in mfa-lifecycle:email mfa-lifecycle:maintenance mfa-lifecycle:invitation mfa-lifecycle:registration-mail mfa-lifecycle:settings \
+    for entry in mfa-lifecycle:email mfa-lifecycle:maintenance mfa-lifecycle:invitation mfa-lifecycle:invitation-mail mfa-lifecycle:registration-mail mfa-lifecycle:settings \
         mfa-lifecycle:trust mfa-lifecycle:budget mfa-lifecycle:totp \
         password-recovery:link password-recovery:change reaction-upgrade:reactions message-search-filters:--mysql attachment-upload:upload documents:fixture \
         call-signal-boundary:signals installer-database-recovery:recovery \
@@ -70,5 +70,7 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --ro-bind "$root/public_html" /tmp/project/public_html \
     --ro-bind "$root/tests" /tmp/project/tests --perms 0700 --tmpfs /tmp/project/storage \
     --ro-bind "$root/storage/emojis" /tmp/project/storage/emojis \
+    --ro-bind "$root/storage/.htaccess" /tmp/project/storage/.htaccess \
+    --ro-bind "$root/docs/.htaccess" /tmp/project/docs/.htaccess \
     --setenv PATH "$PATH" --setenv HOME /tmp --setenv LANG C.UTF-8 \
     --chdir /tmp/project -- sh /tmp/project/tests/isolated-checks.sh "$1-in-fixture"
