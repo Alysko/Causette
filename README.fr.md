@@ -1,5 +1,16 @@
 # Causette
 
+[![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-777BB4?logo=php&logoColor=white)](docs/install.md)
+[![JavaScript](https://img.shields.io/badge/JavaScript-navigateur-F7DF1E?logo=javascript&logoColor=black)](public_html/assets/js)
+[![Tailwind CSS 3.4](https://img.shields.io/badge/Tailwind_CSS-3.4-0891B2?logo=tailwindcss&logoColor=white)](docs/frontend-assets.md)
+[![MySQL et MariaDB](https://img.shields.io/badge/Base_de_donn%C3%A9es-MySQL%20%2F%20MariaDB-4479A1?logo=mysql&logoColor=white)](docs/install.md)
+[![Apache](https://img.shields.io/badge/Serveur_web-Apache-D22128?logo=apache&logoColor=white)](docs/install.md)
+
+[![Node.js](https://img.shields.io/badge/D%C3%A9veloppement-Node.js-43853D?logo=nodedotjs&logoColor=white)](#vérifications-de-développement)
+[![Playwright](https://img.shields.io/badge/Tests_navigateur-Playwright-2EAD33)](docs/frontend-assets.md)
+[![OpenAI Codex](https://img.shields.io/badge/Assistant_de_d%C3%A9veloppement-OpenAI_Codex-18181B)](https://openai.com/codex/)
+[![Vérification GitHub Actions](https://github.com/Alysko/Causette/actions/workflows/verification.yml/badge.svg?branch=main)](https://github.com/Alysko/Causette/actions/workflows/verification.yml)
+
 [Read in English](README.md)
 
 Causette donne aux groupes un espace pour discuter, partager des fichiers et ranger des documents sur un hébergement web mutualisé. Vous pouvez l’installer vous-même avec un navigateur et le panneau de votre hébergeur. Causette propose des messages directs, des groupes, des publications, des sondages et des appels audio ou vidéo avec partage d’écran.

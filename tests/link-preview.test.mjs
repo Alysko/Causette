@@ -16,13 +16,20 @@ class Element {
     setAttribute(name, value) {
         this[name] = value;
     }
+
+    addEventListener() {}
+
+    showModal() {
+        this.open = true;
+    }
 }
 
 const script = new URL('../public_html/assets/js/link-previews.js', import.meta.url);
 assert.ok(existsSync(script), 'The browser must render stored conversation previews.');
+const chat = new Element('main');
 const scope = vm.createContext({
     URL,
-    document: { createElement: tag => new Element(tag), addEventListener() {} },
+    document: { createElement: tag => new Element(tag), getElementById: () => chat, addEventListener() {} },
     uiText: key => key,
 });
 vm.runInContext(readFileSync(script, 'utf8'), scope);
@@ -45,6 +52,19 @@ assert.equal(scope.createLinkPreview({...preview, url: 'javascript:alert(0)'}, 7
 const video = scope.createLinkPreview({...preview, youtube: 'abcdefghijk'}, 7, 8, true);
 assert.equal(video.children[1].dataset.previewPlay, 'abcdefghijk');
 assert.equal(video.children[2].dataset.previewRemove, '/api/threads/7/replies/8/link-preview/remove');
+
+scope.openLinkPreviewVideo({ dataset: { previewPlay: 'abcdefghijk' } });
+const [dialog] = chat.children;
+assert.ok(dialog.open, 'The video control opens the embedded player.');
+const [controls, frame] = dialog.children;
+const fallback = controls.children.find(child => child.tagName === 'a');
+assert.equal(fallback?.href, 'https://www.youtube.com/watch?v=abcdefghijk',
+    'The player must offer a direct YouTube link even when the embed requires sign-in.');
+assert.equal(fallback.target, '_blank');
+assert.equal(fallback.rel, 'noopener noreferrer');
+assert.equal(frame.src, 'https://www.youtube-nocookie.com/embed/abcdefghijk');
+scope.openLinkPreviewVideo({ dataset: { previewPlay: 'bad/path?x=' } });
+assert.equal(chat.children.length, 1, 'An invalid video identifier must never create a player or an external link.');
 
 assert.deepEqual(
     Array.from(scope.messageLinkMatches('See (https://news.example.org/a_(b)).'), part => part.url),

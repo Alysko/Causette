@@ -1,5 +1,16 @@
 # Causette
 
+[![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-777BB4?logo=php&logoColor=white)](docs/install.md)
+[![JavaScript](https://img.shields.io/badge/JavaScript-browser-F7DF1E?logo=javascript&logoColor=black)](public_html/assets/js)
+[![Tailwind CSS 3.4](https://img.shields.io/badge/Tailwind_CSS-3.4-0891B2?logo=tailwindcss&logoColor=white)](docs/frontend-assets.md)
+[![MySQL and MariaDB](https://img.shields.io/badge/Database-MySQL%20%2F%20MariaDB-4479A1?logo=mysql&logoColor=white)](docs/install.md)
+[![Apache](https://img.shields.io/badge/Web_server-Apache-D22128?logo=apache&logoColor=white)](docs/install.md)
+
+[![Node.js](https://img.shields.io/badge/Development-Node.js-43853D?logo=nodedotjs&logoColor=white)](#development-checks)
+[![Playwright](https://img.shields.io/badge/Browser_tests-Playwright-2EAD33)](docs/frontend-assets.md)
+[![OpenAI Codex](https://img.shields.io/badge/Development_assistant-OpenAI_Codex-18181B)](https://openai.com/codex/)
+[![GitHub Actions verification](https://github.com/Alysko/Causette/actions/workflows/verification.yml/badge.svg?branch=main)](https://github.com/Alysko/Causette/actions/workflows/verification.yml)
+
 [Lire en français](README.fr.md)
 
 **Settings → Help** offers an illustrated guide in [English](public_html/assets/help/user-guide.html) and [French](public_html/assets/help/user-guide-fr.html), alongside guided tours of the interface, calls, and Documents when enabled.

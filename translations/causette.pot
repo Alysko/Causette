@@ -7797,3 +7797,7 @@ msgstr ""
 msgctxt "browser.close_video_player"
 msgid "Close video player"
 msgstr ""
+
+msgctxt "browser.open_video_on_youtube"
+msgid "Open on YouTube"
+msgstr ""

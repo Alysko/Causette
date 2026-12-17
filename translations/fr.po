@@ -7798,3 +7798,7 @@ msgstr "Lire la vidéo YouTube"
 msgctxt "browser.close_video_player"
 msgid "Close video player"
 msgstr "Fermer le lecteur vidéo"
+
+msgctxt "browser.open_video_on_youtube"
+msgid "Open on YouTube"
+msgstr "Ouvrir sur YouTube"

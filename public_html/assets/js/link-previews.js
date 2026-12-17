@@ -105,17 +105,25 @@ function openLinkPreviewVideo(button) {
     const dialog = document.createElement('dialog');
     dialog.className = 'message-link-video';
     dialog.setAttribute('aria-label', uiText('play_youtube_video'));
+    const controls = document.createElement('div');
+    controls.className = 'message-link-video-controls';
+    const watch = document.createElement('a');
+    watch.href = `https://www.youtube.com/watch?v=${id}`;
+    watch.target = '_blank';
+    watch.rel = 'noopener noreferrer';
+    watch.textContent = uiText('open_video_on_youtube');
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = uiText('close_video_player');
     close.addEventListener('click', () => dialog.close());
+    controls.append(watch, close);
     const frame = document.createElement('iframe');
     frame.title = uiText('play_youtube_video');
     frame.referrerPolicy = 'strict-origin';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
     frame.allow = 'fullscreen; encrypted-media';
     frame.src = `https://www.youtube-nocookie.com/embed/${id}`;
-    dialog.append(close, frame);
+    dialog.append(controls, frame);
     dialog.addEventListener('close', () => {
         dialog.remove();
         if (button.isConnected) button.focus();
