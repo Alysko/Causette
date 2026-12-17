@@ -228,7 +228,7 @@ body.app-font-large #messages .message-text { font-size: 1.125rem; }
     #message-composer-controls button[type="submit"] { position: relative; }
     #message-composer-controls .message-send-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #message-composer-controls .message-send-icon { display: inline-block; }
-    :is(#attachments-drawer, #quote-preview) { inset-inline: .5rem; }
+    #attachments-drawer { inset-inline: .5rem; }
     #attachments-drawer { max-height: calc(var(--app-vh, 100dvh) * .55); overflow: auto; }
     #emoji-drawer { inset-block-end: auto; height: var(--app-vh, 100dvh); padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px)); }
     #emoji-drawer > .flex-1 > div:first-child { align-self: stretch; }

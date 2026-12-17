@@ -15,6 +15,10 @@ for (const [language, suffix, alternate] of [['en', '', '-fr'], ['fr', '-fr', ''
         for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
             assert.ok(anchors.has(id), `Missing guide section: ${id}`);
         }
+        const accountSection = html.match(/<section id="settings">([\s\S]+?)<\/section>/)?.[1] ?? '';
+        assert.match(accountSection, language === 'fr'
+            ? /point bleu.*En pause.*automatiquement.*3 minutes.*1 heure/s
+            : /blue dot.*Away.*automatically.*3 minutes.*1 hour/s);
 
         const screenshots = new Set();
         for (const [, attributes] of html.matchAll(/<img\b([^>]+)>/g)) {
@@ -39,6 +43,7 @@ test('the guide and tours point to controls on the covered application pages', (
     const stops = new Set(views.flatMap(view => [...view.matchAll(/data-tour-stop="([^"]+)"/g)].map(([, name]) => name)));
     const lists = [...steps.matchAll(/\[((?:'[a-z-]+',\s*)*'[a-z-]+')\]/g)].map(([, list]) => [...list.matchAll(/'([^']+)'/g)].map(([, name]) => name));
     assert.equal(lists.length, 2);
+    assert.ok(lists.flat().includes('presence'), 'The guided tour explains the status indicator.');
     for (const name of lists.flat()) {
         assert.ok(stops.has(name), `Missing interface control for tour stop: ${name}`);
         for (const locale of ['en', 'fr']) {

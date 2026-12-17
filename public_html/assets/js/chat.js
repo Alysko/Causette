@@ -583,15 +583,15 @@ function renderQuotedMessageBlock(msg) {
         : bannerText(msg?.quoted_username).trim() || chatLabel('unknown_user');
     const quotedProfileUrl = quotedUserNumber && !quotedBotName ? getProfileUrlByUserNumber(quotedUserNumber) : '';
 
-    const blockAttributes = hasQuotedMessageTarget
-        ? ` class="js-quoted-message-link mt-1.5 mb-2 p-2 rounded-lg border border-zinc-700 bg-zinc-900/70 text-sm hover:bg-zinc-800/70 transition-colors cursor-pointer" data-quoted-message-id="${quotedMessageId}" title="${escapeHtml(uiText('goto_quoted_message'))}"`
-        : ' class="mt-1.5 mb-2 p-2 rounded-lg border border-zinc-700 bg-zinc-900/70 text-sm"';
+    const targetAttributes = hasQuotedMessageTarget
+        ? ` data-quoted-message-id="${quotedMessageId}" title="${escapeHtml(uiText('goto_quoted_message'))}"`
+        : '';
 
     return `
-        <div${blockAttributes}>
-            <div class="text-zinc-400 text-xs mb-1">${quotedProfileUrl ? `<a href="${escapeHtml(quotedProfileUrl)}" class="hover:underline underline-offset-2">${escapeHtml(quotedUsername)}</a>` : escapeHtml(quotedUsername)}</div>
-            <div class="text-zinc-300 leading-5 line-clamp-3">${renderMessageContent(quotedContentRaw, quotedMentionMap)}</div>
-        </div>
+        <blockquote class="message-quote${hasQuotedMessageTarget ? ' js-quoted-message-link' : ''}"${targetAttributes}>
+            <div class="message-quote-caption">${quotedProfileUrl ? `<a href="${escapeHtml(quotedProfileUrl)}" class="hover:underline underline-offset-2">${escapeHtml(quotedUsername)}</a>` : escapeHtml(quotedUsername)}</div>
+            <div class="message-quote-excerpt">${renderMessageContent(quotedContentRaw, quotedMentionMap)}</div>
+        </blockquote>
     `;
 }
 

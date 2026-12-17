@@ -155,8 +155,64 @@ a.thread-message-author:hover { text-decoration: underline; }
 .thread-message .message-thread-reactions button { border-radius: 9999px; }
 .thread-message .message-thread-reply-actions { gap: .25rem; }
 
-.thread-message-quote,
-.message-thread-quote-preview,
+.message-quote {
+    box-sizing: border-box;
+    inline-size: fit-content;
+    max-inline-size: min(100%, 56ch);
+    min-inline-size: 0;
+    margin-block: .375rem .5rem;
+    margin-inline: 0;
+    padding-inline-start: .625rem;
+    border-inline-start: 2px solid rgb(var(--color-zinc-500) / .65);
+    color: rgb(var(--color-zinc-400));
+    font-size: .8125rem;
+    line-height: 1.4;
+}
+
+.message-quote .message-quote-caption {
+    display: block;
+    overflow: hidden;
+    color: rgb(var(--color-zinc-300));
+    font-size: .75rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.message-quote .message-quote-excerpt {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.message-quote.js-quoted-message-link { cursor: pointer; }
+.js-quoted-message-link:hover .message-quote-excerpt,
+.thread-quote-link:is(:hover, :focus-visible) .message-quote-excerpt {
+    color: rgb(var(--color-zinc-200));
+}
+
+.thread-quote-link {
+    display: block;
+    max-inline-size: 100%;
+    text-align: start;
+}
+
+.message-quote-draft:not([hidden], .hidden) {
+    display: flex;
+    align-items: flex-start;
+    gap: .375rem;
+    grid-column: 1 / -1;
+    margin-block: 0;
+}
+
+.message-quote-draft > div { min-inline-size: 0; }
+.message-quote-draft .message-quote-excerpt { -webkit-line-clamp: 1; }
+.message-quote-clear { flex: none; min-inline-size: 1.75rem; min-block-size: 1.75rem; }
+#message-form:has(> #quote-preview:not(.hidden)) { row-gap: .5rem; }
+
 .message-thread-pin {
     min-inline-size: 0;
     border: 1px solid rgb(var(--thread-border));
@@ -166,25 +222,14 @@ a.thread-message-author:hover { text-decoration: underline; }
     font-size: .875rem;
 }
 
-.thread-message-quote { margin-block: .375rem; }
-.thread-quote-link, .thread-pin-link {
+.thread-pin-link {
     display: block;
     inline-size: 100%;
     min-inline-size: 0;
     padding: .375rem .5rem;
     text-align: start;
 }
-.thread-quote-link:hover, .thread-pin-link:hover {
-    background: rgb(var(--color-zinc-800));
-}
-
-.message-thread-quote-preview:not([hidden]) {
-    display: flex;
-    justify-content: space-between;
-    grid-column: 1 / -1;
-    padding: .375rem .5rem;
-}
-.message-thread-quote-preview > div { min-inline-size: 0; }
+.thread-pin-link:hover { background: rgb(var(--color-zinc-800)); }
 
 .message-thread-pin:not([hidden]) {
     display: grid;

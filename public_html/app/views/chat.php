@@ -726,6 +726,7 @@ $renderPollPlaceholder = static function (object $poll): string {
                 $compactTimestamp = DisplayPreferences::formatTimelineTimestamp($fullTimestamp, $earlierTimelineTimestamp);
                 $previousTimelineTimestamp = $fullTimestamp;
                 $quotedContent = (string)($message->quoted_content ?? '');
+                $quotedMessageId = (int)($message->quoted_message_id ?? 0);
                 $quotedBotName = (string)($message->quoted_bot_name ?? '');
                 $quotedUsername = $quotedBotName !== ''
                     ? $chatLocale->text('browser.bot_name', ['name' => $quotedBotName])
@@ -763,17 +764,17 @@ $renderPollPlaceholder = static function (object $poll): string {
                         </div>
                     <?php endif; ?>
                     <?php $mentionMapJson = json_encode((object)($message->mention_map ?? []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}'; ?>
-                    <?php if ($quotedContent !== ''): ?>
-                        <div class="mt-1.5 mb-2 p-2 rounded-lg border border-zinc-700 bg-zinc-900/70 text-sm">
-                            <div class="text-zinc-400 text-xs mb-1">
+                    <?php if (trim($quotedContent) !== ''): ?>
+                        <blockquote class="message-quote<?= $quotedMessageId > 0 ? ' js-quoted-message-link' : '' ?>"<?php if ($quotedMessageId > 0): ?> data-quoted-message-id="<?= $quotedMessageId ?>" title="<?= $tr('browser.goto_quoted_message') ?>"<?php endif; ?>>
+                            <div class="message-quote-caption">
                                 <?php if ($quotedBotName === '' && $quotedUserNumber !== ''): ?>
                                     <a href="<?= htmlspecialchars(base_url('/u/' . User::formatUserNumber($quotedUserNumber)), ENT_QUOTES, 'UTF-8') ?>" class="hover:underline underline-offset-2"><?= $quotedUsername !== '' ? htmlspecialchars($quotedUsername, ENT_QUOTES, 'UTF-8') : $tr('chat.unknown_user') ?></a>
                                 <?php else: ?>
                                     <?= $quotedUsername !== '' ? htmlspecialchars($quotedUsername, ENT_QUOTES, 'UTF-8') : $tr('chat.unknown_user') ?>
                                 <?php endif; ?>
                             </div>
-                            <div class="text-zinc-300 leading-5 truncate" title="<?= htmlspecialchars($quotedDisplayContent, ENT_QUOTES, 'UTF-8') ?>"><?= nl2br(htmlspecialchars($quotedDisplayContent, ENT_QUOTES, 'UTF-8')) ?></div>
-                        </div>
+                            <div class="message-quote-excerpt" title="<?= htmlspecialchars($quotedDisplayContent, ENT_QUOTES, 'UTF-8') ?>"><?= nl2br(htmlspecialchars($quotedDisplayContent, ENT_QUOTES, 'UTF-8')) ?></div>
+                        </blockquote>
                     <?php endif; ?>
                     <div class="message-body">
                         <?php if ($messagePoll): ?>
@@ -1003,16 +1004,14 @@ $renderPollPlaceholder = static function (object $poll): string {
     <form id="message-form" class="p-6 border-t border-zinc-800 flex gap-4 relative">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" id="quoted-message-id" value="">
-        <div id="quote-preview" class="hidden absolute left-6 right-6 bottom-[calc(100%+0.75rem)] bg-zinc-900 border border-zinc-700 rounded-2xl p-3 z-20">
-            <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                    <div class="text-xs text-zinc-400"><?= $tr('ui.replying_to') ?> <span id="quote-preview-username" class="text-zinc-300"></span></div>
-                    <div id="quote-preview-content" class="text-sm text-zinc-300 truncate"></div>
-                </div>
-                <button type="button" id="quote-preview-cancel" class="text-zinc-400 hover:text-zinc-300" aria-label="<?= $tr('ui.clear_quote') ?>">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
+        <div id="quote-preview" class="message-quote message-quote-draft hidden">
+            <div>
+                <div class="message-quote-caption"><?= $tr('ui.replying_to') ?> <span id="quote-preview-username"></span></div>
+                <div id="quote-preview-content" class="message-quote-excerpt"></div>
             </div>
+            <button type="button" id="quote-preview-cancel" class="message-quote-clear text-zinc-400 hover:text-zinc-200" aria-label="<?= $tr('ui.clear_quote') ?>">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
         </div>
         <div id="message-composer-controls" class="w-full flex flex-wrap sm:flex-nowrap items-stretch gap-3 sm:gap-4 <?= $canSendMessages ? '' : 'hidden' ?>">
             <?php if ($attachmentsEnabled): ?>

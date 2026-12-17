@@ -345,7 +345,7 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
                 </details>
                 <div class="sidebar-account-actions flex items-center gap-3 px-2">
                     <div class="relative">
-                        <button type="button" id="status-menu-toggle" class="text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-2">
+                        <button type="button" id="status-menu-toggle" data-tour-stop="presence" class="text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-2">
                             <span class="flex items-center gap-2 <?= htmlspecialchars($currentUser->effective_status_text_class ?? User::presenceStatusTextClass($currentUser->effective_status ?? 'online'), ENT_QUOTES, 'UTF-8') ?>" id="sidebar-user-status">
                                 <span class="presence-dot inline-block w-2 h-2 rounded-full <?= htmlspecialchars($currentUser->effective_status_dot_class ?? User::presenceStatusDotClass($currentUser->effective_status ?? 'online'), ENT_QUOTES, 'UTF-8') ?>" id="sidebar-user-status-dot"></span>
                                 <span id="sidebar-user-status-label"><?= $tr('ui.' . (User::normalizePresenceStatus($currentUser->effective_status ?? null) ?? 'online')) ?></span>

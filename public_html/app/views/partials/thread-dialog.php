@@ -20,9 +20,9 @@ $threadAttachmentExtensions = Attachment::acceptedExtensions();
     </div>
     <div class="message-thread-status" data-thread-status role="status"></div>
     <form class="message-thread-form" data-thread-form hidden>
-        <div class="message-thread-quote-preview" data-thread-quote-preview hidden>
+        <div class="message-quote message-quote-draft" data-thread-quote-preview hidden>
             <div data-thread-quote-text></div>
-            <button type="button" class="conversation-switcher-close" data-thread-quote-clear aria-label="<?= $tr('ui.clear_quote') ?>">
+            <button type="button" class="message-quote-clear text-zinc-400 hover:text-zinc-200" data-thread-quote-clear aria-label="<?= $tr('ui.clear_quote') ?>">
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
             </button>
         </div>

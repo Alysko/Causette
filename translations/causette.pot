@@ -7630,6 +7630,14 @@ msgctxt "tour.notifications_body"
 msgid "Open the bell to see recent activity. You can choose which alerts and sounds you receive in Settings."
 msgstr ""
 
+msgctxt "tour.presence_title"
+msgid "Your status"
+msgstr ""
+
+msgctxt "tour.presence_body"
+msgid "Choose Online, Busy, or Offline here. In the light and dark themes, a blue dot means Away. Causette shows it automatically when an online member has been inactive for more than 3 minutes. After 1 hour of inactivity, they appear Offline."
+msgstr ""
+
 msgctxt "tour.settings_title"
 msgid "Find the tours again"
 msgstr ""

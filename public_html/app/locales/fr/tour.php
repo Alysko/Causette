@@ -33,6 +33,8 @@ return [
     'message_search_body' => 'Ouvrez Rechercher dans la barre latérale, puis choisissez Messages pour chercher un mot ou une phrase.',
     'notifications_title' => 'Vos notifications',
     'notifications_body' => 'Ouvrez la cloche pour voir l’activité récente. Vous pouvez choisir les alertes et les sons dans les paramètres.',
+    'presence_title' => 'Votre statut',
+    'presence_body' => 'Choisissez En ligne, Occupé ou Hors ligne. Dans les thèmes clair et sombre, le point bleu signifie « En pause ». Ce statut s’affiche automatiquement quand un membre en ligne reste inactif plus de 3 minutes. Après 1 heure d’inactivité, il apparaît hors ligne.',
     'settings_title' => 'Retrouver les visites guidées',
     'settings_body' => 'Ouvrez Paramètres → Aide pour refaire cette visite, lire le guide ou retrouver les autres visites disponibles.',
     'upload_title' => 'Ajouter des fichiers',

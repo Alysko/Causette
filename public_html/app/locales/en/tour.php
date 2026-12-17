@@ -33,6 +33,8 @@ return [
     'message_search_body' => 'Open Search in the sidebar and choose Messages to find a word or phrase.',
     'notifications_title' => 'Your notifications',
     'notifications_body' => 'Open the bell to see recent activity. You can choose which alerts and sounds you receive in Settings.',
+    'presence_title' => 'Your status',
+    'presence_body' => 'Choose Online, Busy, or Offline here. In the light and dark themes, a blue dot means Away. Causette shows it automatically when an online member has been inactive for more than 3 minutes. After 1 hour of inactivity, they appear Offline.',
     'settings_title' => 'Find the tours again',
     'settings_body' => 'Open Settings → Help to take this tour again, read the user guide or explore the other tours available on your site.',
     'upload_title' => 'Add files',

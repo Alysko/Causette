@@ -42,8 +42,8 @@ function bindThreadDialog() {
         author.className = 'thread-message-author causette-accent text-sm font-bold leading-5';
         author.textContent = message.author;
         if (profile) author.href = profile;
-        const quote = document.createElement('div');
-        quote.className = 'thread-message-quote';
+        const quote = document.createElement('blockquote');
+        quote.className = 'message-quote thread-message-quote';
         updateQuote(quote, message.quote);
         const body = document.createElement('div');
         body.className = 'message-body';
@@ -89,10 +89,10 @@ function bindThreadDialog() {
     function quoteSummary(message) {
         const summary = document.createDocumentFragment();
         const author = document.createElement('strong');
-        author.className = 'block text-zinc-300';
+        author.className = 'message-quote-caption block text-zinc-300';
         author.textContent = message.author;
         const excerpt = document.createElement('span');
-        excerpt.className = 'block truncate text-zinc-400';
+        excerpt.className = 'message-quote-excerpt block truncate text-zinc-400';
         excerpt.textContent = decodeStoredMentionsToPlainText(message.content) || uiText('attachment_label');
         summary.append(author, excerpt);
         return summary;

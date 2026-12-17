@@ -117,7 +117,8 @@ if (($argv[1] ?? '') === '--render-thread-dialogs') {
     echo renderChatBootstrap([], null, null, [
         (object) ($sample + ['id' => 91, 'content' => 'Unread thread root', 'thread_replies' => 3, 'thread_unread' => true]),
         (object) ($sample + ['id' => 92, 'content' => 'Read thread root', 'thread_replies' => 1, 'thread_unread' => false]),
-        (object) ($sample + ['id' => 93, 'content' => 'No replies']),
+        (object) ($sample + ['id' => 93, 'content' => 'No replies', 'quoted_message_id' => 91,
+            'quoted_username' => 'fixture', 'quoted_content' => 'A short quote']),
     ], asAdmin: true, withLayout: true, channel: [
         'isReadOnlyPublicViewer' => ($argv[3] ?? '') === 'preview',
     ]);

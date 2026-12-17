@@ -37,6 +37,25 @@ async function check(name, run) {
     }
 }
 
+async function assertInsetQuote(quote) {
+    const appearance = await quote.evaluate(element => {
+        const style = getComputedStyle(element);
+        return {
+            inset: parseFloat(style.borderInlineStartWidth),
+            endBorder: style.borderInlineEndWidth,
+            radius: style.borderRadius,
+            background: style.backgroundColor,
+            width: element.getBoundingClientRect().width,
+            available: element.parentElement.getBoundingClientRect().width,
+        };
+    });
+    assert.ok(appearance.inset > 0, 'The quote has a visible leading rule.');
+    assert.equal(appearance.endBorder, '0px', 'The quote has no surrounding frame.');
+    assert.equal(appearance.radius, '0px');
+    assert.equal(appearance.background, 'rgba(0, 0, 0, 0)');
+    assert.ok(appearance.width < appearance.available, 'A short quote fits its content.');
+}
+
 async function open(page, html, { threadResponse, readReply } = {}) {
     let removing = false;
     let pinned = null;
@@ -202,6 +221,29 @@ async function run() {
                 ? { timezoneId: 'UTC', viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true }
                 : { timezoneId: 'UTC', viewport: { width: 1200, height: 800 } });
             const { uploads, sent } = await open(page, render(language));
+            await check(language + ' compact timeline quote and composer preview', async () => {
+                const timelineQuote = page.locator('[data-message-id="93"]').getByText('A short quote', { exact: true }).locator('..');
+                await assertInsetQuote(timelineQuote);
+                await timelineQuote.click();
+                await page.waitForFunction(() => document.querySelector('[data-message-id="91"]').style.backgroundColor !== '');
+                const main = page.locator('[data-message-id="93"] > div').nth(1);
+                await main.evaluate(element => element.prepend(document.createRange().createContextualFragment(
+                    renderQuotedMessageBlock({ quoted_content: 'A new quote', quoted_username: 'fixture', quoted_message_id: 91 })
+                )));
+                await assertInsetQuote(main.getByText('A new quote', { exact: true }).locator('..'));
+                await main.getByText('A new quote', { exact: true }).locator('..').evaluate(element => element.remove());
+
+                const original = page.locator('[data-message-id="91"]');
+                if (language === 'en') await original.hover();
+                await original.locator('.js-quote-link').click();
+                const preview = page.locator('#quote-preview');
+                await assertInsetQuote(preview);
+                assert.equal(await preview.evaluate(element => getComputedStyle(element).position), 'static',
+                    'The draft stays inside the composer rather than obscuring the conversation.');
+                assert.ok((await preview.boundingBox()).y < (await page.locator('#message-input').boundingBox()).y);
+                await page.locator('#quote-preview-cancel').click();
+                await preview.waitFor({ state: 'hidden' });
+            });
             await check(language + ' timeline badge', async () => {
                 const badge = page.locator('.message-meta .message-thread-badge[data-thread-id="91"]');
                 assert.equal(await badge.count(), 1);
@@ -310,13 +352,15 @@ async function run() {
                 await entry.locator('[data-reply-action="save"][aria-pressed="true"] .fa-solid.fa-bookmark').waitFor();
                 await entry.locator('[data-reply-action="quote"]').click();
                 await thread.locator('[data-thread-quote-preview]').getByText('Reply with media').waitFor();
+                await assertInsetQuote(thread.locator('[data-thread-quote-preview]'));
                 const composer = thread.locator('#message-thread-input');
                 await composer.fill('A quoted reply');
                 await composer.press('Enter');
                 assert.equal(sent.at(-1)?.quoted_reply_id, '33');
                 await thread.locator('[data-thread-reply="35"]').getByText('A quoted reply').waitFor();
                 await thread.locator('[data-thread-quote-preview]').waitFor({ state: 'hidden' });
-                await thread.locator('[data-thread-reply="35"] [data-thread-jump="33"]').click();
+                await assertInsetQuote(thread.locator('[data-thread-reply="35"] .thread-message-quote'));
+                await thread.locator('[data-thread-reply="35"] [data-thread-jump="33"]').press('Enter');
                 assert.equal(await entry.getAttribute('aria-current'), 'true');
             });
             if (language === 'en') {

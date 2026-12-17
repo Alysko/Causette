@@ -2,7 +2,7 @@
 $tourSteps = $tourName === 'documents'
     ? ['upload', 'file-lists', 'file-search', 'folders']
     : ['conversations', 'group-chats', 'private-chats', 'saved-messages', 'followed-threads',
-        'friends', 'posts', 'message-search', 'notifications', 'settings'];
+        'friends', 'posts', 'message-search', 'notifications', 'presence', 'settings'];
 ?>
 <div class="user-tour-invitation" data-tour-invitation="<?= $tourName ?>" hidden>
     <button type="button" class="user-tour-launch" data-tour-open aria-haspopup="dialog" aria-controls="user-tour">

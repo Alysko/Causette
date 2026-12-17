@@ -180,7 +180,7 @@ body.app-font-large { font-size: 1.125rem; }
     color: rgb(var(--color-zinc-500, 113 113 122));
     white-space: nowrap;
 }
-#message-form:has(> :is(#message-send-error, #draft-sync-notice):not(.hidden)) { flex-wrap: wrap; }
+#message-form:has(> :is(#quote-preview, #message-send-error, #draft-sync-notice):not(.hidden)) { flex-wrap: wrap; }
 #message-send-error.message-send-timeout {
     background: rgb(var(--color-amber-950, 69 26 3));
     color: rgb(var(--color-amber-200, 253 230 138));

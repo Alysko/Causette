@@ -7631,6 +7631,14 @@ msgctxt "tour.notifications_body"
 msgid "Open the bell to see recent activity. You can choose which alerts and sounds you receive in Settings."
 msgstr "Ouvrez la cloche pour voir l’activité récente. Vous pouvez choisir les alertes et les sons dans les paramètres."
 
+msgctxt "tour.presence_title"
+msgid "Your status"
+msgstr "Votre statut"
+
+msgctxt "tour.presence_body"
+msgid "Choose Online, Busy, or Offline here. In the light and dark themes, a blue dot means Away. Causette shows it automatically when an online member has been inactive for more than 3 minutes. After 1 hour of inactivity, they appear Offline."
+msgstr "Choisissez En ligne, Occupé ou Hors ligne. Dans les thèmes clair et sombre, le point bleu signifie « En pause ». Ce statut s’affiche automatiquement quand un membre en ligne reste inactif plus de 3 minutes. Après 1 heure d’inactivité, il apparaît hors ligne."
+
 msgctxt "tour.settings_title"
 msgid "Find the tours again"
 msgstr "Retrouver les visites guidées"

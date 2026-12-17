@@ -84,9 +84,13 @@ async function assertSpotlight(page, control) {
         await page.getByRole('dialog', { name: 'Conversations' }).getByRole('button', { name: 'Back' }).click();
         await tour.waitFor();
         const desktopTour = page.locator('#user-tour');
-        for (const title of ['Conversations', 'Private messages (PM)', 'Saved messages', 'Followed threads', 'Your friends', 'Posts', 'Find a message', 'Your notifications', 'Find the tours again']) {
+        for (const title of ['Conversations', 'Private messages (PM)', 'Saved messages', 'Followed threads', 'Your friends', 'Posts', 'Find a message', 'Your notifications', 'Your status', 'Find the tours again']) {
             await desktopTour.getByRole('button', { name: 'Next' }).click();
             await desktopTour.getByRole('heading', { name: title }).waitFor();
+            if (title === 'Your status') {
+                assert.match(await page.locator('#user-tour-description').textContent(), /blue dot means Away.*automatically.*3 minutes/);
+                await assertSpotlight(page, page.locator('#status-menu-toggle'));
+            }
         }
         assert.match(await page.locator('#user-tour-description').textContent(), /Settings → Help.*other tours/);
         await page.keyboard.press('Escape');
@@ -129,12 +133,16 @@ async function assertSpotlight(page, control) {
         }
         await mobileDialog.getByRole('button', { name: 'Suivant' }).click();
         assert.equal(await phone.locator('#app-sidebar').isVisible(), false, 'The tour restores the rest of the page after the sidebar steps');
-        for (const name of ['Publications', 'Retrouver un message', 'Vos notifications', 'Retrouver les visites guidées']) {
+        for (const name of ['Publications', 'Retrouver un message', 'Vos notifications', 'Votre statut', 'Retrouver les visites guidées']) {
             await mobileDialog.getByRole('button', { name: 'Suivant' }).click();
             await mobileDialog.getByRole('heading', { name }).waitFor();
             if (name === 'Publications') {
                 assert.match(await phone.locator('#user-tour-description').textContent(), /annonce.*Nouvelle publication.*membres du site/i);
                 await assertSpotlight(phone, phone.locator('[data-app-action="new-post"]').first());
+            }
+            if (name === 'Votre statut') {
+                assert.match(await phone.locator('#user-tour-description').textContent(), /point bleu.*En pause.*automatiquement.*3 minutes/);
+                await assertSpotlight(phone, phone.locator('#status-menu-toggle'));
             }
         }
         assert.match(await phone.locator('#user-tour-description').textContent(), /Paramètres → Aide.*autres visites/);
