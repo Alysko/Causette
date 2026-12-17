@@ -90,7 +90,7 @@ if ($messageRestrictionReason === 'banned_user') {
 } elseif ($messageRestrictionReason === 'group_read_only_public') {
     $messageDisabledNoticeText = $chatLocale->text('browser.messaging_public_read_only');
 }
-$canReportChat = ((int)$chat->created_by !== (int)$currentUserId);
+$canReportChat = ($isGroupMember || $isReadOnlyPublicViewer) && (int)$chat->created_by !== (int)$currentUserId;
 $isGroupOwner = $isGroupChat && ((int)$chat->created_by === (int)$currentUserId);
 $isCurrentUserAdmin = (bool)($isCurrentUserAdmin ?? false);
 $canTakeGroupOwnership = $isGroupChat && !$isGroupOwner && $isCurrentUserAdmin;
@@ -111,7 +111,6 @@ $canAddUsers = $isGroupChat && $canManageGroupSettings && $isGroupMember;
 $canSetConversationNotifications = $isPersonalChat || $isGroupMember;
 $hasChatActions = $canSetConversationNotifications || ($isGroupChat && $isCurrentUserAdmin) || $canReportChat;
 $pinnedMessage = $pinnedMessage ?? null;
-$activePoll = $activePoll ?? null;
 $canCreatePoll = (bool)($canCreatePoll ?? false);
 $autoCombineSystemMessages = (string)(Setting::get('system_messages_auto_combine_' . (int)$currentUserId) ?? '1') === '1';
 $personalChatUserId = 0;
@@ -162,6 +161,12 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
         $username = strtolower((string)($map[$userNumber] ?? $fallbackUsername));
         return '@' . $username;
     }, $content) ?? $content;
+};
+$renderPollPlaceholder = static function (object $poll): string {
+    $payload = htmlspecialchars(HtmlJson::encode($poll), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $question = htmlspecialchars((string)($poll->question ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    return '<div class="chat-poll-card" data-chat-poll data-poll-payload="' . $payload . '">'
+        . '<div class="chat-poll-question">' . $question . '</div></div>';
 };
 ?>
 
@@ -422,11 +427,11 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
         $initialPinnedMessageContent = (string)($pinnedMessage->content ?? '');
         $initialPinnedMessageCreatedAt = (string)($pinnedMessage->created_at ?? '');
         $initialPinnedMessageMentionMap = json_encode((object)($pinnedMessage->mention_map ?? []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
-        $initialActivePollId = (int)($activePoll->id ?? 0);
+        $pinnedPoll = isset($pinnedMessage->poll) ? (object)$pinnedMessage->poll : null;
     ?>
     <div id="pinned-message-banner" class="<?= $initialPinnedMessageId > 0 ? '' : 'hidden' ?> px-6 py-3 border-b border-zinc-800 bg-zinc-900/70 transition-all duration-200 ease-out" data-pinned-message-id="<?= $initialPinnedMessageId ?>">
         <div class="flex items-start justify-between gap-4 group">
-            <div class="min-w-0">
+            <div class="min-w-0 pinned-message-main">
                 <div class="text-xs uppercase tracking-wide text-zinc-400"><?= $chatLabel('pinned') ?></div>
                 <div class="mt-1 text-sm text-zinc-300">
                     <span id="pinned-message-username" class="font-semibold"><?= htmlspecialchars($initialPinnedMessageUsername, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
@@ -434,7 +439,7 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                     <span id="pinned-message-time" class="text-zinc-500"><?= htmlspecialchars(DisplayPreferences::formatTimestamp($initialPinnedMessageCreatedAt), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
                 </div>
                 <div id="pinned-message-content" class="text-sm text-zinc-200 leading-6 line-clamp-2" data-raw-content="<?= htmlspecialchars($initialPinnedMessageContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" data-mention-map="<?= htmlspecialchars($initialPinnedMessageMentionMap, ENT_QUOTES, 'UTF-8') ?>">
-                    <?= nl2br(htmlspecialchars($renderStoredMentionsToPlain($initialPinnedMessageContent, $pinnedMessage->mention_map ?? []), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?>
+                    <?= $pinnedPoll ? $renderPollPlaceholder($pinnedPoll) : nl2br(htmlspecialchars($renderStoredMentionsToPlain($initialPinnedMessageContent, $pinnedMessage->mention_map ?? []), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?>
                 </div>
             </div>
             <div class="message-actions flex items-center gap-4 md:opacity-0 md:group-hover:opacity-100 md:pointer-events-none md:group-hover:pointer-events-auto md:transition-opacity md:duration-150 md:ease-out">
@@ -445,22 +450,6 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                 <button type="button" id="pinned-message-unpin" class="items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-200<?= $canManagePins ? '' : ' hidden' ?>"<?= $canManagePins ? '' : ' disabled' ?> title="<?= $chatLabel('unpin') ?>" aria-label="<?= $chatLabel('unpin') ?>">
                     <i class="fa-solid fa-thumbtack-slash" aria-hidden="true"></i>
                     <span class="hidden md:inline"><?= $chatLabel('unpin') ?></span>
-                </button>
-            </div>
-        </div>
-    </div>
-    <div id="active-poll-banner" class="<?= $initialActivePollId > 0 ? '' : 'hidden' ?> px-6 py-3 border-b border-zinc-800 bg-zinc-900/70" data-active-poll-id="<?= $initialActivePollId ?>">
-        <div class="flex items-start justify-between gap-4">
-            <div class="min-w-0 w-full">
-                <div class="text-xs uppercase tracking-wide text-zinc-400"><?= $chatLabel('active_poll') ?></div>
-                <div id="active-poll-question" class="mt-1 text-sm font-semibold text-zinc-100"></div>
-                <div id="active-poll-meta" class="mt-1 text-xs text-zinc-500"></div>
-                <div id="active-poll-options" class="mt-3 max-h-48 overflow-y-auto space-y-2"></div>
-            </div>
-            <div class="flex items-center">
-                <button type="button" id="active-poll-expire" class="hidden inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-200" title="<?= $chatLabel('expire_poll') ?>" aria-label="<?= $chatLabel('expire_poll') ?>">
-                    <i class="fa-solid fa-clock" aria-hidden="true"></i>
-                    <span class="hidden md:inline"><?= $chatLabel('expire') ?></span>
                 </button>
             </div>
         </div>
@@ -721,6 +710,10 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
             <?php
                 $botName = (string)($message->bot_name ?? '');
                 $isBot = $botName !== '';
+                $canOpenMessageThread = !$isReadOnlyPublicViewer && (!$isGroupChat || $isGroupMember);
+                $threadReplies = max(0, (int)($message->thread_replies ?? 0));
+                $threadUnread = !empty($message->thread_unread);
+                $messagePoll = isset($message->poll) ? (object)$message->poll : null;
                 $avatarUrl = $isBot ? null : ($message->avatar_url ?? User::avatarUrl($message));
                 $isNewGroup = $isBot || $previousUserId === null || $previousUserId !== (int)$message->user_id;
                 $showStatus = $isNewGroup
@@ -783,12 +776,17 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                         </div>
                     <?php endif; ?>
                     <div class="message-body">
-                        <div class="message-text text-zinc-200 js-message-content" data-raw-content="<?= htmlspecialchars($message->content, ENT_QUOTES, 'UTF-8') ?>" data-mention-map="<?= htmlspecialchars($mentionMapJson, ENT_QUOTES, 'UTF-8') ?>"><?= nl2br(htmlspecialchars($message->content, ENT_QUOTES, 'UTF-8')) ?></div>
+                        <?php if ($messagePoll): ?>
+                            <?= $renderPollPlaceholder($messagePoll) ?>
+                        <?php else: ?>
+                            <div class="message-text text-zinc-200 js-message-content" data-raw-content="<?= htmlspecialchars($message->content, ENT_QUOTES, 'UTF-8') ?>" data-mention-map="<?= htmlspecialchars($mentionMapJson, ENT_QUOTES, 'UTF-8') ?>"><?= nl2br(htmlspecialchars($message->content, ENT_QUOTES, 'UTF-8')) ?></div>
+                        <?php endif; ?>
                         <?php if (!$isReadOnlyPublicViewer): ?>
                             <div class="message-actions message-body-actions flex items-center gap-1 text-xs md:opacity-0 md:group-hover:opacity-100 md:pointer-events-none md:group-hover:pointer-events-auto md:transition-opacity md:duration-150 md:ease-out">
                                 <?php if (!$viewingHistory): ?>
+                                <button type="button" class="message-reaction-trigger text-zinc-400 hover:text-zinc-300 js-react-link" title="<?= $tr('ui.react') ?>" aria-label="<?= $tr('ui.react') ?>" data-react-message-id="<?= (int)$message->id ?>"><i class="fa-solid fa-face-smile" aria-hidden="true"></i></button>
                                 <button type="button" class="text-zinc-400 hover:text-zinc-300 js-quote-link" title="<?= $tr('ui.quote') ?>" aria-label="<?= $tr('ui.quote') ?>" data-quote-message-id="<?= (int)$message->id ?>" data-quote-username="<?= htmlspecialchars($isBot ? $chatLocale->text('browser.bot_name', ['name' => $botName]) : (string)$message->username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" data-quote-content="<?= htmlspecialchars((string)$message->content, ENT_QUOTES, 'UTF-8') ?>" data-quote-mention-map="<?= htmlspecialchars($mentionMapJson, ENT_QUOTES, 'UTF-8') ?>"><i class="fa-solid fa-reply" aria-hidden="true"></i></button>
-                                <?php if (empty($message->is_quoted)): ?>
+                                <?php if (!$messagePoll && empty($message->is_quoted)): ?>
                                     <?php
                                         $canEditThis = false;
                                         if ((int)$message->user_id === (int)$currentUserId || $isCurrentUserAdmin) {
@@ -805,7 +803,7 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                                     <button type="button" class="text-zinc-400 hover:text-zinc-300 js-edit-link" title="<?= $tr('ui.edit') ?>" aria-label="<?= $tr('ui.edit') ?>" data-edit-message-id="<?= (int)$message->id ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
                                     <?php endif; ?>
                                 <?php endif; ?>
-                                <?php if (empty($message->is_quoted)): ?>
+                                <?php if (!$messagePoll && empty($message->is_quoted)): ?>
                                     <?php
                                         $canDeleteThis = false;
                                         if ((int)$message->user_id === (int)$currentUserId || $isCurrentUserAdmin) {
@@ -822,11 +820,13 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                                     <button type="button" class="text-zinc-400 hover:text-zinc-300 js-delete-link" title="<?= $tr('ui.delete') ?>" aria-label="<?= $tr('ui.delete') ?>" data-delete-message-id="<?= (int)$message->id ?>"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
                                     <?php endif; ?>
                                 <?php endif; ?>
+                                <?php if (!$messagePoll || $canManagePins): ?>
                                 <button type="button" class="text-zinc-400 hover:text-zinc-300 js-pin-link" title="<?= $chatLabel('pin') ?>" aria-label="<?= $chatLabel('pin') ?>" data-pin-message-id="<?= (int)$message->id ?>"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i></button>
-                                <button type="button" class="text-zinc-400 hover:text-zinc-300 js-react-link" title="<?= $tr('ui.react') ?>" aria-label="<?= $tr('ui.react') ?>" data-react-message-id="<?= (int)$message->id ?>"><i class="fa-solid fa-face-smile" aria-hidden="true"></i></button>
                                 <?php endif; ?>
-                                <?php $threadReplies = (int)($message->thread_replies ?? 0); ?>
-                                <button type="button" class="message-thread-trigger text-zinc-400 hover:text-zinc-300" data-thread-id="<?= (int)$message->id ?>" title="<?= $tr('ui.thread_title') ?>" aria-label="<?= $tr($threadReplies ? 'ui.thread_reply_count' : 'ui.thread_title', ['count' => $threadReplies]) ?>" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i><?php if ($threadReplies): ?><span aria-hidden="true"><?= $threadReplies ?></span><?php endif; ?></button>
+                                <?php endif; ?>
+                                <?php if ($canOpenMessageThread && $threadReplies === 0): ?>
+                                <button type="button" class="message-thread-trigger text-zinc-400 hover:text-zinc-300" data-thread-id="<?= (int)$message->id ?>" title="<?= $tr('ui.thread_title') ?>" aria-label="<?= $tr('ui.thread_title') ?>" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i></button>
+                                <?php endif; ?>
                                 <button type="button" class="text-zinc-400 hover:text-zinc-300" data-app-action="toggle-saved-message" data-message-key="<?= (int)$message->id ?>" title="<?= $tr('browser.save_message') ?>" aria-label="<?= $tr('browser.save_message') ?>" aria-pressed="<?= isset($savedMessageLookup[$message->id]) ? 'true' : 'false' ?>"><i class="fa-bookmark <?= isset($savedMessageLookup[$message->id]) ? 'fa-solid' : 'fa-regular' ?>" aria-hidden="true"></i></button>
                             </div>
                         <?php endif; ?>
@@ -846,6 +846,9 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                             }
                         }
                     ?>
+                    <?php if (isset($message->link_preview)): ?>
+                        <?php require __DIR__ . '/partials/message-link-preview.php'; ?>
+                    <?php endif; ?>
                     <?php if (!empty($message->attachments) && is_array($message->attachments)): ?>
                         <div class="mt-3 flex flex-wrap gap-3">
                             <?php foreach ($message->attachments as $attachment): ?>
@@ -949,37 +952,44 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
                     <div class="relative">
                         <div class="hidden js-reaction-picker mb-2" data-reaction-picker-for="<?= (int)$message->id ?>"></div>
 
-                        <div class="message-meta text-xs flex items-center gap-3">
-                            <span class="text-zinc-500" data-timeline-time data-utc="<?= htmlspecialchars($fullTimestamp, ENT_QUOTES, 'UTF-8') ?>" data-previous-utc="<?= htmlspecialchars($earlierTimelineTimestamp, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($fullTimestamp, ENT_QUOTES, 'UTF-8') ?>"<?= $compactTimestamp === '' ? ' hidden' : '' ?>><?= htmlspecialchars($compactTimestamp, ENT_QUOTES, 'UTF-8') ?></span>
-                            <?php if (!empty($message->edited_at)): ?>
-                                <span class="text-zinc-500 italic"><?= $tr('ui.edited') ?></span>
-                            <?php endif; ?>
-                            <?php $messageReactions = is_array($message->reactions ?? null) ? $message->reactions : []; ?>
-                            <?php if (!empty($messageReactions)): ?>
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <?php foreach ($messageReactions as $reaction): ?>
-                                        <?php
-                                            $reactionCode = strtoupper((string)($reaction->reaction_code ?? ''));
-                                            $reactionCount = (int)($reaction->count ?? 0);
-                                            $reactionUsers = is_array($reaction->users ?? null) ? $reaction->users : [];
-                                            $reactionTitlePrefix = $reactionCodeToLabel[$reactionCode] ?? 'Reaction';
-                                            $reactionTitleUsers = !empty($reactionUsers) ? implode(', ', $reactionUsers) : $chatLocale->text('ui.reaction_no_users');
-                                            $reactionTitle = $reactionTitlePrefix . ': ' . $reactionTitleUsers;
-                                            $emojiPath = \Causette\Chat\ReactionCatalog::imagePath($reactionCode);
-                                            $reactedByCurrentUser = !empty($reaction->reacted_by_current_user);
-                                        ?>
-                                        <?php if ($reactionCount > 0): ?>
-                                            <button type="button" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[12px] js-reaction-badge <?= $reactedByCurrentUser ? 'bg-zinc-700 border-zinc-500 text-zinc-100' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' ?>" data-reaction-message-id="<?= (int)$message->id ?>" data-reaction-code="<?= htmlspecialchars($reactionCode, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($reactionTitle, ENT_QUOTES, 'UTF-8') ?>">
-                                                <?php if ($emojiPath !== ''): ?>
-                                                    <img src="<?= htmlspecialchars(base_url($emojiPath), ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($reactionTitlePrefix, ENT_QUOTES, 'UTF-8') ?>" class="w-6 h-6" loading="lazy" decoding="async">
-                                                <?php else: ?>
-                                                    <span><?= htmlspecialchars($reactionTitlePrefix, ENT_QUOTES, 'UTF-8') ?></span>
-                                                <?php endif; ?>
-                                                <span><?= $reactionCount ?></span>
-                                            </button>
-                                        <?php endif; ?>
-                                    <?php endforeach; ?>
-                                </div>
+                        <div class="message-meta text-xs">
+                            <div class="message-meta-line">
+                                <span class="text-zinc-500" data-timeline-time data-utc="<?= htmlspecialchars($fullTimestamp, ENT_QUOTES, 'UTF-8') ?>" data-previous-utc="<?= htmlspecialchars($earlierTimelineTimestamp, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($fullTimestamp, ENT_QUOTES, 'UTF-8') ?>"<?= $compactTimestamp === '' ? ' hidden' : '' ?>><?= htmlspecialchars($compactTimestamp, ENT_QUOTES, 'UTF-8') ?></span>
+                                <?php $messageReactions = is_array($message->reactions ?? null) ? $message->reactions : []; ?>
+                                <?php if (!empty($messageReactions)): ?>
+                                    <div class="message-reaction-list flex flex-wrap items-center gap-1.5">
+                                        <?php foreach ($messageReactions as $reaction): ?>
+                                            <?php
+                                                $reactionCode = strtoupper((string)($reaction->reaction_code ?? ''));
+                                                $reactionCount = (int)($reaction->count ?? 0);
+                                                $reactionUsers = is_array($reaction->users ?? null) ? $reaction->users : [];
+                                                $reactionTitlePrefix = $reactionCodeToLabel[$reactionCode] ?? 'Reaction';
+                                                $reactionTitleUsers = !empty($reactionUsers) ? implode(', ', $reactionUsers) : $chatLocale->text('ui.reaction_no_users');
+                                                $reactionTitle = $reactionTitlePrefix . ': ' . $reactionTitleUsers;
+                                                $emojiPath = \Causette\Chat\ReactionCatalog::imagePath($reactionCode);
+                                                $reactedByCurrentUser = !empty($reaction->reacted_by_current_user);
+                                            ?>
+                                            <?php if ($reactionCount > 0): ?>
+                                                <button type="button" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[12px] js-reaction-badge <?= $reactedByCurrentUser ? 'bg-zinc-700 border-zinc-500 text-zinc-100' : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' ?>" data-reaction-message-id="<?= (int)$message->id ?>" data-reaction-code="<?= htmlspecialchars($reactionCode, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($reactionTitle, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <?php if ($emojiPath !== ''): ?>
+                                                        <img src="<?= htmlspecialchars(base_url($emojiPath), ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($reactionTitlePrefix, ENT_QUOTES, 'UTF-8') ?>" class="w-6 h-6" loading="lazy" decoding="async">
+                                                    <?php else: ?>
+                                                        <span><?= htmlspecialchars($reactionTitlePrefix, ENT_QUOTES, 'UTF-8') ?></span>
+                                                    <?php endif; ?>
+                                                    <span><?= $reactionCount ?></span>
+                                                </button>
+                                            <?php endif; ?>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (!empty($message->edited_at)): ?>
+                                    <span class="text-zinc-500 italic"><?= $tr('ui.edited') ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($canOpenMessageThread && $threadReplies > 0):
+                                $threadLabel = $tr($threadUnread ? 'ui.thread_reply_count_unread' : 'ui.thread_reply_count', ['count' => $threadReplies]);
+                            ?>
+                                <button type="button" class="message-thread-badge" data-thread-id="<?= (int)$message->id ?>" data-thread-unread="<?= $threadUnread ? 'true' : 'false' ?>" title="<?= $threadLabel ?>" aria-label="<?= $threadLabel ?>" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i><span aria-hidden="true"><?= $threadReplies ?></span></button>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -1080,7 +1090,6 @@ $renderStoredMentionsToPlain = static function (string $content, $mentionMap): s
     window.CAUSETTE_ATTACHMENT_EXPIRY_OPTIONS = <?= HtmlJson::encode(Attachment::expiryOptions()) ?>;
     window.INITIAL_PINNED_MESSAGE = <?= HtmlJson::encode($pinnedMessage) ?>;
     window.CAUSETTE_SAVED_MESSAGES = <?= HtmlJson::encode($savedMessageIds) ?>;
-    window.INITIAL_ACTIVE_POLL = <?= HtmlJson::encode($activePoll) ?>;
 </script>
 
 <div id="pin-replace-modal" class="hidden fixed inset-0 bg-black/70 z-50 p-4 md:p-6" aria-hidden="true">

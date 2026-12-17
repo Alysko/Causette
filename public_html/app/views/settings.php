@@ -5,6 +5,7 @@ require_once __DIR__ . '/../core/HtmlJson.php';
 require_once __DIR__ . '/../core/InvitationCodes.php';
 require_once __DIR__ . '/../core/CallVideoPreferences.php';
 $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
+$userGuide = $locale->language() === 'fr' ? 'user-guide-fr.html' : 'user-guide.html';
 ?>
 <div class="settings-page overflow-auto space-y-6">
     <h1 class="text-3xl font-bold"><?= $tr('ui.settings') ?></h1>
@@ -20,7 +21,13 @@ $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
         $mailTestError = flash_get('mail_test_error');
 
         // Settings flash messages
-        if ($flashError === 'invalid_video_quality' || $flashSuccess === 'call_video_quality_saved') {
+        if ($flashError === 'friendship_scope_invalid') {
+            $toastMessage = $locale->text('feedback.friendship_scope_invalid');
+            $toastKind = 'error';
+        } elseif ($flashSuccess === 'friendship_scope_saved') {
+            $toastMessage = $locale->text('feedback.friendship_scope_saved');
+            $toastKind = 'success';
+        } elseif ($flashError === 'invalid_video_quality' || $flashSuccess === 'call_video_quality_saved') {
             $toastMessage = $locale->text($flashError === 'invalid_video_quality'
                 ? 'browser.call_video_quality_save_failed' : 'browser.call_video_quality_saved');
             $toastKind = $flashError === 'invalid_video_quality' ? 'error' : 'success';
@@ -28,6 +35,10 @@ $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
         } elseif ($flashError === 'integration_storage_error') {
             $toastMessage = $locale->text('feedback.integration_storage_error');
             $toastKind = 'error';
+        } elseif ($flashError === 'captcha_settings_invalid') {
+            $toastMessage = $locale->text('feedback.captcha_settings_invalid');
+            $toastKind = 'error';
+            $autoOpenModalId = 'cp-security-modal';
         } elseif ($flashError === 'mail_settings_invalid') {
             $toastMessage = $locale->text('feedback.mail_settings_invalid');
             $toastKind = 'error';
@@ -442,7 +453,8 @@ $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
                     </button>
                 </li>
                 <li>
-                    <button type="button" data-modal-open="cp-call-video-modal" aria-haspopup="dialog" aria-controls="cp-call-video-modal" class="settings-link">
+                    <button type="button" data-modal-open="cp-call-video-modal" data-tour-stop="call-video-settings"
+                            aria-haspopup="dialog" aria-controls="cp-call-video-modal" class="settings-link">
                         <i class="fa-solid fa-video settings-link-icon" aria-hidden="true"></i>
                         <span><?= $tr('ui.call_video_quality') ?></span>
                     </button>
@@ -459,6 +471,45 @@ $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
                         <span><?= $tr('ui.preferences') ?></span>
                     </button>
                 </li>
+            </ul>
+            <div class="mt-4">
+                <?php $friendshipScopeOrigin = 'settings'; require __DIR__ . '/partials/friendship-scope.php'; ?>
+            </div>
+        </section>
+
+        <section aria-labelledby="settings-help">
+            <h2 id="settings-help" class="text-lg font-semibold mb-2"><?= $tr('tour.help') ?></h2>
+            <ul class="settings-links" role="list">
+                <li>
+                    <a href="<?= htmlspecialchars(base_url('/assets/help/' . $userGuide), ENT_QUOTES, 'UTF-8') ?>"
+                       target="_blank" rel="noopener" class="settings-link">
+                        <i class="fa-solid fa-book-open settings-link-icon" aria-hidden="true"></i>
+                        <span><?= $tr('tour.user_guide') ?></span>
+                    </a>
+                </li>
+                <li>
+                    <button type="button" data-tour-open="interface" data-tour-url="<?= htmlspecialchars(base_url('/'), ENT_QUOTES, 'UTF-8') ?>"
+                            aria-haspopup="dialog" aria-controls="user-tour" class="settings-link">
+                        <i class="fa-solid fa-compass settings-link-icon" aria-hidden="true"></i>
+                        <span><?= $tr('tour.explore_causette') ?></span>
+                    </button>
+                </li>
+                <li>
+                    <button type="button" data-tour-open="calls" aria-haspopup="dialog" aria-controls="user-tour" class="settings-link">
+                        <i class="fa-solid fa-phone settings-link-icon" aria-hidden="true"></i>
+                        <span><?= $tr('tour.explore_calls') ?></span>
+                    </button>
+                    <?php require __DIR__ . '/partials/user-tour-calls.php'; ?>
+                </li>
+                <?php if (Setting::get('documents_enabled') === '1'): ?>
+                    <li>
+                        <button type="button" data-tour-open="documents" data-tour-url="<?= htmlspecialchars(base_url('/documents'), ENT_QUOTES, 'UTF-8') ?>"
+                                aria-haspopup="dialog" aria-controls="user-tour" class="settings-link">
+                            <i class="fa-solid fa-compass settings-link-icon" aria-hidden="true"></i>
+                            <span><?= $tr('tour.explore_documents') ?></span>
+                        </button>
+                    </li>
+                <?php endif; ?>
             </ul>
         </section>
 
@@ -1101,6 +1152,7 @@ $callVideoDefaults = \Causette\Calls\CallVideoPreferences::read((int)$user->id);
             <div class="mb-4">
                 <p class="text-sm text-zinc-400 mb-1"><?= $tr('ui.current_username') ?></p>
                 <p class="text-zinc-100"><?= htmlspecialchars($user->username, ENT_QUOTES, 'UTF-8') ?></p>
+                <p class="mt-2 text-sm text-zinc-400"><?= $tr('ui.report_user_number', ['number' => User::formatUserNumber($user->user_number)]) ?></p>
             </div>
             <?php if (!$usernameCanChangeNow && !empty($usernameChangeAvailableAt)): ?>
                 <p class="text-sm text-amber-300 mb-4"><?= $tr('ui.username_change_available_on', ['date' => \Causette\Localization\DisplayPreferences::formatTimestamp($usernameChangeAvailableAt)]) ?></p>

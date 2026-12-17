@@ -25,6 +25,10 @@ $options = $db->prepare('INSERT INTO poll_options (id, poll_id, option_text, sor
 $options->execute([171, '<mark>Thé</mark>', 1]);
 $options->execute([172, 'Café & lait', 2]);
 $db->exec('INSERT INTO poll_votes (poll_id, poll_option_id, user_id) VALUES (71, 171, 2)');
+if ($db->query("SHOW COLUMNS FROM messages LIKE 'poll_id'")->fetchColumn()) {
+    $db->exec('INSERT INTO messages (chat_id, user_id, content, created_at, poll_id)
+        SELECT chat_id, creator_user_id, question, created_at, id FROM polls WHERE id = 71');
+}
 
 $directory = '/case/storage/attachments/1111222233334444';
 if (!mkdir($directory, 0700)) {

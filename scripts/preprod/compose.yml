@@ -1,0 +1,66 @@
+services:
+  db:
+    image: mariadb:11.4
+    pull_policy: never
+    network_mode: none
+    command: ["--skip-networking"]
+    environment:
+      MARIADB_DATABASE: causette_preprod
+      MARIADB_USER: causette_preprod
+      MARIADB_PASSWORD: ${CAUSETTE_PREPROD_DB_PASSWORD:?}
+      MARIADB_ROOT_PASSWORD: ${CAUSETTE_PREPROD_DB_ROOT_PASSWORD:?}
+    volumes:
+      - database:/var/lib/mysql
+      - socket:/run/mysqld
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = mariadbd && MYSQL_PWD=\"$$MARIADB_PASSWORD\" mariadb --protocol=socket --socket=/run/mysqld/mysqld.sock --user=\"$$MARIADB_USER\" --database=\"$$MARIADB_DATABASE\" --execute 'SELECT 1'"]
+      interval: 2s
+      timeout: 2s
+      retries: 25
+  web:
+    image: causette-f01-php-apache:8.5
+    pull_policy: never
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/preprod/start-web.sh"]
+    ports:
+      - "127.0.0.1:39443:443"
+    networks:
+      - loopback
+    environment:
+      CAUSETTE_PREPROD_URL: https://causette.localhost:39443
+      CAUSETTE_PREPROD_BOOTSTRAP_TOKEN: ${CAUSETTE_PREPROD_BOOTSTRAP_TOKEN:?}
+      CAUSETTE_PREPROD_DB_PASSWORD: ${CAUSETTE_PREPROD_DB_PASSWORD:?}
+      CAUSETTE_PREPROD_ARCHIVE_SHA256: ${CAUSETTE_PREPROD_ARCHIVE_SHA256:?}
+    volumes:
+      - type: bind
+        source: ${CAUSETTE_PREPROD_ARCHIVE:?}
+        target: /candidate.zip
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./start-web.sh:/preprod/start-web.sh:ro
+      - ./site.conf:/preprod/site.conf:ro
+      - storage:/candidate/storage
+      - tls:/preprod-tls
+      - socket:/run/mysqld:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          route=install;
+          if [ -f /candidate/storage/causette.json ]; then route=login; fi;
+          curl --silent --show-error --fail --max-time 2 --cacert /preprod-tls/localhost.crt
+          --connect-to causette.localhost:39443:127.0.0.1:443
+          "https://causette.localhost:39443/$$route" --output /dev/null
+      interval: 3s
+      timeout: 3s
+      retries: 15
+networks:
+  loopback:
+volumes:
+  database:
+  socket:
+  storage:
+  tls:

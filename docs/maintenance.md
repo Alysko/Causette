@@ -83,21 +83,50 @@ Grant the scoped database user `ALTER` on `notifications`, and on `message_react
 
 ## Update to Causette 2
 
+Schema 1.0.16 adds thread reply citations and one independent pin per message thread. Existing replies start without a quote, and conversation pins keep their original values. The same update adds timeline links for group polls and backfills existing polls using their original author and timestamp.
+
+Schema 1.0.15 adds the `friendship_modes` table, two directional grant flags, and an automatic-removal flag on `friends`. Existing friend rows keep their status and timestamps. All flags start at zero and the migration creates no mode records.
+
+Automatic friendship is an account preference. **Current members** takes a snapshot of verified, non-banned members at activation. **Current and future members** also covers accounts as they become verified. Both modes respect pending requests and explicit removals. Disabling the preference removes friendships supported only by that account's mode. Existing conversation history is retained, and direct message sending follows the remaining friendship status. Automatic friendship does not create conversations in bulk.
+
+Schema 1.0.14 records which replies each account has read in group threads. A group member may see unread replies from other accounts on messages they wrote or threads they have replied to, including threads created before the upgrade.
+
 Causette 2.1.0-dev.3 uses schema 1.0.13 for shared document folder colors. Existing folders receive the default color. Schema 1.0.12 added thread actions, manual unread markers and shared document display names. Existing replies and membership read cursors are retained. Existing documents keep using their filenames as labels until a display name is set. Causette 2.0.0 uses schema 1.0.11 for shared document folders. Upgrading from an earlier schema also adds the folders and leaves existing files at the root.
 
 Causette 2.0.0-dev.6 uses database schema 1.0.10. The browser updater creates the Documents table. Causette 2.0.0-dev.5 uses schema 1.0.9. Check the source marker against `compatible_database_versions` in the incoming package. Causette 1.2.7 uses schema 1.0.7. A site on 1.0.8 already has message threads and needs the draft table. Upgrades from 1.0.7 or earlier also provision the thread and follower tables.
 
 1. Rehearse the update and restore on a disposable HTTPS site. Restrict access through the hosting panel, let active requests finish and save a matching backup of the database, application and private storage.
-2. Through the hosting panel, grant the dedicated Causette database account `ALTER` on `document_folders` when updating an existing Documents library. A database older than 1.0.12 also needs `ALTER` on `chat_members`, `thread_replies`, `attachments` and `documents`, and `CREATE` for `thread_reply_reactions`. MySQL requires `CREATE` and `INSERT` on altered tables and `REFERENCES` on applicable parent tables for new foreign keys. Keep the existing data access privileges and check the earlier migration sections for any additional grants required by the source version.
+2. Through the hosting panel, allow `ALTER` on `thread_replies` and `messages`, and `CREATE` for `thread_reply_pins`. With per-table data privileges, grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the pin table for normal operation. The update also needs permission to read polls and insert their timeline messages. For sources before 1.0.15, allow `CREATE` for `friendship_modes` and `ALTER` on `friends`. For sources before 1.0.14, allow `CREATE` for `thread_read_states` and give the application `SELECT`, `INSERT` and `UPDATE` on that table. For sources before 1.0.13, allow `ALTER` on `document_folders`. A source before 1.0.12 also needs `ALTER` on `chat_members`, `attachments` and `documents`, and `CREATE` for `thread_reply_reactions`. MySQL requires `CREATE` and `INSERT` on altered tables and `REFERENCES` on applicable parent tables for new foreign keys. Check the earlier migration sections for additional grants required by your source version. [MySQL foreign key privileges](https://dev.mysql.com/doc/refman/8.4/en/create-table-foreign-keys.html)
 3. Install the verified package using the file manager, preserving live private storage and host settings. Allow operator access, sign in as a verified administrator and open `/update`. Reauthenticate with the form and confirm the backup within five minutes.
 4. If the operation stops, keep the site restricted and reopen `/update` with the same package. The updater checks the existing tables and advances the marker only after the required changes pass. If it reports an incompatible table, keep the site restricted and use the error information and matched backup to plan recovery.
-5. Confirm schema 1.0.13 in the database manager. On the rehearsal site, change a folder color and reload the Documents page to check that the choice persists. Verify that existing folders still contain their files. If upgrading from before 1.0.12, check document display names, replies, manual unread markers and followed threads. If upgrading from before 1.0.11, verify that backed-up files start at the root and can be moved into a folder. If upgrading from before 1.0.9, verify draft sync. Remove temporary migration grants and reopen traffic after verification.
+5. Confirm schema 1.0.16 in the database manager. In a rehearsal group, quote a reply, pin another reply and check that the previous conversation pin remains visible. Check that existing polls retain their results and appear once in the timeline. If upgrading from before 1.0.15, confirm that existing friendship requests and relationships retain their status. If upgrading from before 1.0.14, check that another member's new thread reply sets the unread indicator, opening the thread clears it, and one more reply sets it again.
+6. If upgrading from before 1.0.13, change a folder color and reload the Documents page to check that it persists. Verify that existing folders still contain their files. If upgrading from before 1.0.12, check document display names, replies, manual unread markers and followed threads. If upgrading from before 1.0.11, verify that backed-up files start at the root and can be moved into a folder. If upgrading from before 1.0.9, verify draft sync. Remove temporary migration grants and reopen traffic after verification.
 
 To roll back a schema-changing update, restore the previous application, database and private storage from the same backup point. Changes made after that point will be lost.
+
+## Update to schema 1.0.17 and configure link previews
+
+Use the protected browser updater to add the preview fields to `messages` and `thread_replies`. From 1.0.16 the updater needs the scoped privileges for altering those two tables. It checks both columns before advancing the database version, so an interrupted update can be reopened and retried. Existing messages and replies keep their content. The updater does not fetch links from existing discussions.
+
+New previews need PHP cURL, DNS access and DOM. GD enables JPEG thumbnails. Generation runs on send and edit, with no background process or external metadata service. If a request fails or exceeds the preview budget, the message still publishes. The host can stop new fetches by setting `link_previews_enabled` to `0` in the `settings` table through its database manager. Existing preview data is part of the private database backup.
+
+The Causette host sends the destination URL, including its query string, to retrieve the page and may retrieve its advertised thumbnail from another public host. A reader's browser receives the stored thumbnail from Causette. Opening a YouTube player contacts YouTube and shares the Causette origin. Review the [security verification record](security-verification.md#link-previews) for outbound limits and hosting checks.
+
+## Diagnose update failures and hosting firewall blocks
+
+The maintenance page on an ordinary route returns HTTP 503 while the database marker is older than the uploaded package. Sign in as a verified administrator and use `/update`. If submitting that form returns a 503 with an incident reference, find the matching entry in the private PHP log. It records the database versions, source location, and available SQLSTATE and driver codes. Reopen `/update` to check the current marker before retrying. Leave `database_version` under the updater's control.
+
+On cPanel, use the domain's MultiPHP INI Editor to set `log_errors = On` and `error_log` to the absolute path of a writable private file beside `public_html/`, such as `/home/account/causette-prod/error.log`. Create the file with mode `0600`. Keep `display_errors` off. Without a usable host log destination, Causette defaults to the private application log directory. [cPanel MultiPHP INI Editor](https://docs.cpanel.net/cpanel/software/multiphp-ini-editor-for-cpanel/)
+
+Keep ModSecurity enabled during the hosted rehearsal. Complete a normal sign-in, invitation registration, an attachment upload, and the protected update, including reauthentication and the backup confirmation. Record the candidate digest, prior and final database versions, and the response to each step.
+
+For a rejected normal request, compare Causette's private PHP log with the host's error or ModSecurity audit log using the timestamp, method, path and HTTP status. If the hosting log reports a rule match, ask the provider for the rule ID and the request field that matched. Share only redacted metadata. Repeat the same operation on the rehearsal site after correcting the request format or applying a provider-approved exception scoped to the affected rule and field. [cPanel ModSecurity Tools](https://docs.cpanel.net/whm/security-center/modsecurity-tools/)
 
 ## Protect existing credentials
 
 Run this data-only operation on a compatible Causette database with API keys or integration settings from an earlier package. It also initializes protected storage on an existing installation without SMTP or VAPID credentials. Use the hosting panel to restrict traffic, allow active requests to finish, and save a matching database and private storage backup before uploading the package.
+
+Run the operation before signing in after replacing a package that used a plaintext CAPTCHA secret. The operation protects the existing secret in place and preserves the selected provider and site key. Sign-in, registration and password reset require a successful challenge whenever a provider is selected, including during a service outage. After the upgrade, verify a challenge before reopening traffic. When enabling CAPTCHA or changing providers or site keys in Settings, enter both keys from the same widget.
 
 1. In private storage, create `storage/credential-upgrade.json` with mode `0600`. Put a freshly generated 64-character hexadecimal operator token in the JSON field `operator_token`, as in the example below. Use a password manager so the token is unique and unpredictable.
 
@@ -111,7 +140,7 @@ Existing API keys retain their values and scope after conversion. The interface 
 
 ### Rotate the integration encryption key
 
-Keep a verified matching backup and restrict traffic as above. In `storage/integration-keys.json`, add a newly generated 64-character hexadecimal key under a fresh key ID such as `k2` and set `active` to that ID. Keep the prior key in `keys` until the credential storage operation completes and both integration settings work. Run `/credential-upgrade`, then back up the new pair of database and key file. Remove the retired key from the live key file and remove the operator file. Keep the original key only with backups that still require it.
+Keep a verified matching backup and restrict traffic as above. In `storage/integration-keys.json`, add a newly generated 64-character hexadecimal key under a fresh key ID such as `k2` and set `active` to that ID. Keep the prior key in `keys` until the credential storage operation completes and the configured SMTP, Web Push and CAPTCHA services work. Run `/credential-upgrade`, then back up the new pair of database and key file. Remove the retired key from the live key file and remove the operator file. Keep the original key only with backups that still require it.
 
 ## Restore a backup to a disposable site
 
@@ -151,7 +180,9 @@ In **Settings → Administration → Mail**, choose **Custom SMTP server** or **
 - **Custom SMTP server** needs the host, port, username, password and sender. Port 465 uses implicit TLS. Other configured ports use STARTTLS. Leave the password field empty to keep the stored credential.
 - **PHP default** hands messages to the host's configured [`mail()` transport](https://www.php.net/manual/en/function.mail.php). Enter an address the hosting provider permits as a sender. Causette keeps the saved SMTP settings available for switching back.
 
-The test button sends to the address on the administrator’s account. Account emails and email second factors use the selected transport. Verify receipt in the mailbox. A delivery failure prevents completion of a sign-in that requires an email code.
+The test button sends to the address on the administrator’s account. Keep the current administrator session open until the test message arrives and you have verified sign-in from a second browser profile.
+
+A saved mail transport or legacy SMTP configuration requires a sign-in code by email for accounts without an authenticator app. Incomplete settings or a delivery outage prevent those sign-ins. Restore working mail settings through an active administrator session or use the hosting panel to restore the previous mail settings and matching integration key material from a private backup.
 
 When invitations are enabled, members can send up to five comma-separated addresses per request, within their invitation quota. Each email contains a separate single-use code and a link that fills the registration form. Delivery uses the configured mail transport. Failed recipients remain in the form for retry, and their unused codes are revoked.
 

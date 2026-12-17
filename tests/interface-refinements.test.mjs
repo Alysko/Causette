@@ -155,7 +155,7 @@ test('settings actions appear in accessible lists with an icon before each label
     const settings = readFileSync(new URL('../public_html/app/views/settings.php', import.meta.url), 'utf8');
     const lists = Array.from(settings.matchAll(/<ul\b[^>]*>([\s\S]*?)<\/ul>/g))
         .filter(match => /data-modal-open|base_url\(/.test(match[1]));
-    assert.equal(lists.length, 4);
+    assert.equal(lists.length, 5);
     for (const [, list] of lists) {
         const rows = Array.from(list.matchAll(/<li>\s*<(a|button)\b.*?>\s*<i\b[^>]*aria-hidden="true"[^>]*>/gs));
         assert.equal(rows.length, (list.match(/<li>/g) ?? []).length);

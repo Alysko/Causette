@@ -2,10 +2,10 @@
 set -eu
 
 run_php_checks() {
-    for name in chat-bootstrap mfa-delivery installer-authorization installer-keys \
-        update-authorization password-reset-request message-response message-mutation message-search-filters reaction-catalog attachment-access poll-draft call-video-preferences composer-draft composer-draft-schema documents-schema documents-view conversation-unread \
+    for name in chat-bootstrap mfa-delivery captcha-policy admin-role-change installer-authorization installer-keys \
+        update-authorization password-reset-request message-response message-mutation link-preview message-search-filters user-search-suggestions friendship-scope reaction-catalog attachment-access poll-draft poll-mutation call-video-preferences composer-draft composer-draft-schema documents-schema documents-view conversation-unread \
         followed-threads thread-media-schema request-origin web-push-delivery push-subscription-policy localization localization-surfaces display-theme error-localization notification-localization \
-        smtp-test-localization call-history-localization settings-autosave; do
+        smtp-test-localization call-history-localization call-archive settings-autosave; do
         php -d session.save_path=/tmp "/tmp/project/tests/$name.test.php"
     done
     php /tmp/project/tests/channel-documents.test.php
@@ -40,7 +40,10 @@ SQL
     export CAUSETTE_RECOVERY_FIXTURE=1
     for entry in mfa-lifecycle:email mfa-lifecycle:maintenance mfa-lifecycle:invitation mfa-lifecycle:invitation-mail mfa-lifecycle:registration-mail mfa-lifecycle:settings \
         mfa-lifecycle:trust mfa-lifecycle:budget mfa-lifecycle:totp \
-        password-recovery:link password-recovery:change reaction-upgrade:reactions message-search-filters:--mysql attachment-upload:upload documents:fixture \
+        password-recovery:link password-recovery:change reaction-upgrade:reactions friendship-schema:fresh friendship-schema:upgrade \
+        thread-parity:all thread-parity:upgrade \
+        message-search-filters:--mysql friendship-scope:--mysql attachment-upload:upload documents:fixture \
+        poll-timeline:routes poll-timeline:upgrade poll-timeline:partial \
         call-signal-boundary:signals installer-database-recovery:recovery \
         session-lifecycle:idle session-lifecycle:storage session-lifecycle:absolute session-lifecycle:remember \
         session-lifecycle:remember-expiry session-lifecycle:rotation credential-storage:reset credential-storage:api \

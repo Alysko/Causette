@@ -1,8 +1,10 @@
 <?php
 require_once __DIR__ . '/DisplayPreferences.php';
+require_once __DIR__ . '/ContentSecurityPolicy.php';
 
 use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
+use Causette\Security\ContentSecurityPolicy;
 
 class Controller {
     protected function view($view, $data = []) {
@@ -30,6 +32,10 @@ class Controller {
 
         $renderMainOnly = $view === 'chat' && $pageViewer && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
             && ($_SERVER['HTTP_X_CAUSETTE_VIEW'] ?? '') === 'main';
+        if ($pageViewer && !$renderMainOnly && !str_starts_with($view, 'auth/')
+            && defined('CAUSETTE_LINK_PREVIEWS_SCHEMA') && CAUSETTE_LINK_PREVIEWS_SCHEMA) {
+            header('Content-Security-Policy: ' . ContentSecurityPolicy::forPage(null, true));
+        }
         require __DIR__ . '/../views/layouts/main.php';
     }
 

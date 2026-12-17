@@ -2,6 +2,9 @@
 
 use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
+use Causette\Security\ConversationRead;
+
+require_once __DIR__ . '/../core/ConversationRead.php';
 
 class ReportController extends Controller {
     private function requireAdminUser() {
@@ -139,8 +142,14 @@ class ReportController extends Controller {
         }
 
         if ($type === 'message') {
-            $targetMessage = Database::query("SELECT user_id FROM messages WHERE id = ?", [$targetId])->fetch();
-            if (!$targetMessage) {
+            $targetMessage = Database::query(
+                'SELECT m.user_id, c.type, c.non_member_visibility, c.deleted_at, cm.user_id AS member_id
+                 FROM messages m JOIN chats c ON c.id = m.chat_id
+                 LEFT JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+                 WHERE m.id = ?',
+                [(int)$userId, $targetId]
+            )->fetch();
+            if (!ConversationRead::allows($targetMessage ?: null, !empty($targetMessage->member_id))) {
                 $this->json(['error' => \Causette\Localization\Locale::current()->text('response.invalid_report_target')], 404);
             }
 
@@ -150,8 +159,13 @@ class ReportController extends Controller {
         }
 
         if ($type === 'chat') {
-            $targetChat = Database::query("SELECT created_by FROM chats WHERE id = ?", [$targetId])->fetch();
-            if (!$targetChat) {
+            $targetChat = Database::query(
+                'SELECT c.created_by, c.type, c.non_member_visibility, c.deleted_at, cm.user_id AS member_id
+                 FROM chats c LEFT JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+                 WHERE c.id = ?',
+                [(int)$userId, $targetId]
+            )->fetch();
+            if (!ConversationRead::allows($targetChat ?: null, !empty($targetChat->member_id))) {
                 $this->json(['error' => \Causette\Localization\Locale::current()->text('response.invalid_report_target')], 404);
             }
 

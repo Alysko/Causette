@@ -8,7 +8,8 @@ require_once __DIR__ . '/../../core/AssetUrl.php';
 require_once __DIR__ . '/../../core/ReactionCatalog.php';
 require_once __DIR__ . '/../../core/CallIceServers.php';
 require_once __DIR__ . '/../../core/CallVideoPreferences.php';
-$scripts = ['file-extensions.js', 'notification.js', 'chat.js', 'call.js', 'user.js', 'threads.js', 'composer-drafts.js', 'app.js', 'documents.js', 'settings-autosave.js'];
+require_once __DIR__ . '/../../core/SavedMessages.php';
+$scripts = ['file-extensions.js', 'notification.js', 'link-previews.js', 'chat.js', 'call.js', 'user.js', 'threads.js', 'composer-drafts.js', 'app.js', 'documents.js', 'settings-autosave.js', 'user-tours.js'];
 $brandTitle = htmlspecialchars('Causette ' . APP_VERSION, ENT_QUOTES, 'UTF-8');
 $initialTheme = $displayFormats['theme'] === 'system' ? 'dark' : $displayFormats['theme'];
 $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style') === 'modern';
@@ -30,7 +31,9 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
     <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/causette.css') ?>">
     <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/fontawesome.min.css') ?>">
     <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/layout.css') ?>">
+    <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/thread-messages.css') ?>">
     <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/reactions.css') ?>">
+    <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/user-tours.css') ?>">
     <?php if ($modernInterface): ?>
         <link rel="stylesheet" href="<?= \Causette\View\AssetUrl::html('/assets/css/interface-modern.css') ?>">
     <?php endif; ?>
@@ -222,7 +225,7 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
             <img src="<?= \Causette\View\AssetUrl::html('/assets/img/logo.png') ?>" width="32" height="32" alt="" class="shrink-0">
             <span class="text-2xl font-bold text-zinc-100">Causette</span>
         </button>
-        <button type="button" id="notification-history-button-mobile" class="relative w-10 h-10 rounded-2xl bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+        <button type="button" id="notification-history-button-mobile" data-tour-stop="notifications" class="relative w-10 h-10 rounded-2xl bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
                 aria-label="<?= $tr('ui.toggle_notification_history') ?>" aria-controls="notification-history-list" aria-expanded="false">
             <i class="fa-regular fa-bell text-zinc-300"></i>
             <span id="notification-history-count-mobile" class="hidden absolute -top-2 -right-2 min-w-[1.25rem] h-5 px-1 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center">0</span>
@@ -236,7 +239,7 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
 
     <div id="app-layout" class="flex flex-1 min-h-0">
         <aside id="app-sidebar" role="complementary" tabindex="-1" class="sidebar border-r border-zinc-800 flex flex-col">
-            <a id="app-brand" href="<?= htmlspecialchars(base_url('/'), ENT_QUOTES, 'UTF-8') ?>" title="<?= $brandTitle ?>" class="p-4 border-b border-zinc-700 flex items-center gap-3 hover:bg-zinc-800/40 transition">
+            <a id="app-brand" href="<?= htmlspecialchars(base_url('/'), ENT_QUOTES, 'UTF-8') ?>" title="<?= $brandTitle ?>" class="p-4 border-b border-zinc-700 flex shrink-0 items-center gap-3 hover:bg-zinc-800/40 transition">
                 <img src="<?= \Causette\View\AssetUrl::html('/assets/img/logo.png') ?>" width="32" height="32" alt="" class="shrink-0">
                 <span class="text-2xl font-bold">Causette</span>
             </a>
@@ -247,36 +250,50 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
             <?php endif; ?>
             <div id="sidebar-resize-handle" role="separator" tabindex="0" aria-orientation="vertical"
                  aria-controls="app-sidebar" aria-label="<?= $tr('ui.resize_sidebar') ?>"></div>
-            <div class="sidebar-content flex-1 min-h-0 p-4 flex flex-col gap-3">
-                <button id="open-chat-switcher" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"
-                        class="conversation-switcher-button">
-                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                    <span><?= $tr('ui.switch_conversation') ?></span>
-                </button>
-                <a href="<?= htmlspecialchars(base_url('/search?mode=saved'), ENT_QUOTES, 'UTF-8') ?>" class="conversation-switcher-button">
-                    <i class="fa-regular fa-bookmark" aria-hidden="true"></i>
-                    <span><?= $tr('ui.saved_messages') ?></span>
-                </a>
-                <a href="<?= htmlspecialchars(base_url('/followed-threads'), ENT_QUOTES, 'UTF-8') ?>" class="conversation-switcher-button">
-                    <i class="fa-regular fa-comments" aria-hidden="true"></i>
-                    <span><?= $tr('ui.followed_threads') ?></span>
-                </a>
-                <div class="inline-flex flex-wrap self-start max-w-full items-center rounded-md border border-zinc-700 p-1 text-xs" id="chat-sidebar-mode-toggle">
-                    <button type="button" data-chat-sidebar-mode="all" aria-pressed="true" class="px-2.5 py-1 rounded transition bg-zinc-700 text-zinc-100"><?= $tr('ui.all') ?></button>
-                    <button type="button" data-chat-sidebar-mode="unread" aria-pressed="false" class="px-2.5 py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.unread') ?></button>
-                    <button type="button" data-chat-sidebar-mode="pm" aria-pressed="false" class="px-2.5 py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.pm') ?></button>
-                    <button type="button" data-chat-sidebar-mode="group" aria-pressed="false" class="px-2.5 py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.group') ?></button>
-                    <button type="button" data-chat-sidebar-mode="custom" aria-pressed="false" class="px-2.5 py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.favorites') ?></button>
+            <div class="sidebar-content flex-1 min-h-0 flex flex-col">
+                <div class="sidebar-quick-actions">
+                    <button id="open-chat-switcher" type="button" data-tour-stop="message-search" aria-haspopup="dialog"
+                            aria-controls="chat-switcher" aria-keyshortcuts="Control+K Meta+K" class="conversation-switcher-button"
+                            title="<?= $tr('ui.search') ?>" aria-label="<?= $tr('ui.search') ?>">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                    </button>
+                    <button id="open-saved-messages" type="button" data-tour-stop="saved-messages" aria-haspopup="dialog"
+                            aria-controls="saved-messages-dialog" class="conversation-switcher-button"
+                            title="<?= $tr('ui.saved_messages') ?>" aria-label="<?= $tr('ui.saved_messages') ?>">
+                        <i class="fa-bookmark <?= \Causette\Messaging\SavedMessages::ids((int)$currentUser->id) === [] ? 'fa-regular' : 'fa-solid' ?>" aria-hidden="true"></i>
+                    </button>
+                    <a data-tour-stop="followed-threads" href="<?= htmlspecialchars(base_url('/followed-threads'), ENT_QUOTES, 'UTF-8') ?>"
+                       class="conversation-switcher-button" title="<?= $tr('ui.followed_threads') ?>" aria-label="<?= $tr('ui.followed_threads') ?>">
+                        <i class="fa-regular fa-comments" aria-hidden="true"></i>
+                    </a>
+                </div>
+                <div class="inline-flex flex-wrap shrink-0 self-start max-w-full items-center rounded-md border border-zinc-700 p-1 text-xs" id="chat-sidebar-mode-toggle" data-tour-stop="conversations">
+                    <button type="button" data-chat-sidebar-mode="all" aria-pressed="true" class="py-1 rounded transition bg-zinc-700 text-zinc-100"><?= $tr('ui.all') ?></button>
+                    <button type="button" data-chat-sidebar-mode="unread" aria-pressed="false" class="py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.unread') ?></button>
+                    <button type="button" data-chat-sidebar-mode="group" data-tour-stop="group-chats" data-tour-fallback aria-controls="sidebar-group-chats" aria-pressed="false" class="py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.chats') ?></button>
+                    <button type="button" data-chat-sidebar-mode="pm" data-tour-stop="private-chats" data-tour-fallback aria-controls="sidebar-private-chats" aria-pressed="false" class="py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.pm') ?></button>
+                    <button type="button" data-chat-sidebar-mode="custom" aria-pressed="false" class="py-1 rounded transition text-zinc-400 hover:text-zinc-200"><?= $tr('ui.favorites') ?></button>
                 </div>
 
-                <nav class="flex-1 min-h-0 flex flex-col">
-                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
-                        <span class="text-xs uppercase tracking-wide text-zinc-500"><?= $tr('ui.chats') ?></span>
-                        <button type="button" data-app-action="create-group-chat" class="inline-flex items-center gap-2 rounded border border-zinc-700 px-3 py-2 text-xs text-zinc-100 hover:bg-zinc-800">
-                            <i class="fa-solid fa-plus" aria-hidden="true"></i> <?= $tr('ui.new_group') ?>
-                        </button>
-                    </div>
-                    <div id="chat-sidebar-list" class="space-y-1 overflow-y-auto min-h-0"></div>
+                <nav class="flex-1 min-h-0 flex flex-col" id="chat-sidebar-list">
+                    <section class="sidebar-chat-section" id="sidebar-group-chats" data-sidebar-chat-section="group" aria-labelledby="sidebar-group-chats-title">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h2 class="sidebar-chat-section-title" id="sidebar-group-chats-title" data-tour-stop="group-chats"><?= $tr('ui.chats') ?></h2>
+                            <button type="button" data-app-action="create-group-chat" class="sidebar-chat-create inline-flex items-center gap-2 border border-zinc-700 px-2 py-2 text-xs text-zinc-100 hover:bg-zinc-800">
+                                <i class="fa-solid fa-plus" aria-hidden="true"></i> <?= $tr('ui.new_group') ?>
+                            </button>
+                        </div>
+                        <div data-sidebar-chat-items></div>
+                    </section>
+                    <section class="sidebar-chat-section" id="sidebar-private-chats" data-sidebar-chat-section="personal" aria-labelledby="sidebar-private-chats-title">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h2 class="sidebar-chat-section-title" id="sidebar-private-chats-title" data-tour-stop="private-chats"><?= $tr('ui.pm') ?></h2>
+                            <button id="open-new-pm" type="button" aria-haspopup="dialog" aria-controls="chat-switcher" class="sidebar-chat-create inline-flex items-center gap-2 border border-zinc-700 px-2 py-2 text-xs text-zinc-100 hover:bg-zinc-800">
+                                <i class="fa-solid fa-plus" aria-hidden="true"></i> <?= $tr('ui.new_pm') ?>
+                            </button>
+                        </div>
+                        <div data-sidebar-chat-items></div>
+                    </section>
                 </nav>
                 <?php if (Setting::get('documents_enabled') === '1'): ?>
                     <a id="documents-sidebar-link" href="<?= htmlspecialchars(base_url('/documents'), ENT_QUOTES, 'UTF-8') ?>"
@@ -298,38 +315,35 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
                     <button type="button" data-custom-menu-action="remove" class="w-full text-left px-3 py-2 rounded hover:bg-zinc-800 text-sm text-red-300 whitespace-nowrap"><?= $tr('ui.remove_favorite') ?></button>
                 </div>
             </div>
-            <div class="sidebar-account p-4 border-t border-zinc-700 text-sm text-zinc-400">
+            <div class="sidebar-account shrink-0 border-t border-zinc-700 px-3 py-1 text-sm text-zinc-400">
                 <?php $currentUserAvatarUrl = User::avatarUrl($currentUser); ?>
                 <details id="account-menu" class="relative">
-                    <summary class="flex items-center gap-3 cursor-pointer hover:bg-zinc-800/40 rounded p-2 transition"
+                    <summary class="flex items-center gap-2 cursor-pointer hover:bg-zinc-800/40 rounded px-2 py-0.5 transition"
                              aria-label="<?= $tr('ui.account_menu', ['username' => $currentUser->username]) ?>">
                         <?php if ($currentUserAvatarUrl): ?>
-                            <img src="<?= htmlspecialchars($currentUserAvatarUrl, ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-10 h-10 shrink-0 rounded-full object-cover border border-zinc-700">
+                            <img src="<?= htmlspecialchars($currentUserAvatarUrl, ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-8 h-8 shrink-0 rounded-full object-cover border border-zinc-700">
                         <?php else: ?>
-                            <span aria-hidden="true" class="w-10 h-10 shrink-0 rounded-full border border-zinc-700 flex items-center justify-center font-semibold <?= htmlspecialchars(User::avatarColorClasses($currentUser->user_number), ENT_QUOTES, 'UTF-8') ?>">
+                            <span aria-hidden="true" class="w-8 h-8 shrink-0 rounded-full border border-zinc-700 flex items-center justify-center font-semibold <?= htmlspecialchars(User::avatarColorClasses($currentUser->user_number), ENT_QUOTES, 'UTF-8') ?>">
                                 <?= htmlspecialchars(User::avatarInitial($currentUser->username), ENT_QUOTES, 'UTF-8') ?>
                             </span>
                         <?php endif; ?>
-                        <span class="flex-1 min-w-0">
-                            <span class="block truncate font-medium text-zinc-200"><?= htmlspecialchars($currentUser->username, ENT_QUOTES, 'UTF-8') ?></span>
-                            <span class="block"><?= htmlspecialchars(User::formatUserNumber($currentUser->user_number), ENT_QUOTES, 'UTF-8') ?></span>
-                        </span>
+                        <span class="flex-1 min-w-0 truncate font-medium text-zinc-200"><?= htmlspecialchars($currentUser->username, ENT_QUOTES, 'UTF-8') ?></span>
                         <i class="fa fa-chevron-up text-xs" aria-hidden="true"></i>
                     </summary>
                     <div class="absolute bottom-full left-0 right-0 z-40 mb-2 p-2 rounded border border-zinc-700 bg-zinc-900 shadow-lg">
                         <a href="<?= htmlspecialchars(base_url('/u/' . User::formatUserNumber($currentUser->user_number)), ENT_QUOTES, 'UTF-8') ?>"
-                           class="flex items-center gap-2 px-3 py-3 rounded text-zinc-100 hover:bg-zinc-800">
+                           class="account-menu-item flex items-center gap-2 px-3 rounded text-zinc-100 hover:bg-zinc-800">
                             <i class="fa-regular fa-user" aria-hidden="true"></i> <?= $tr('ui.view_profile') ?>
                         </a>
                         <form method="post" action="<?= htmlspecialchars(base_path('/logout'), ENT_QUOTES, 'UTF-8') ?>">
                             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
-                            <button type="submit" class="w-full flex items-center gap-2 px-3 py-3 rounded text-red-300 hover:bg-zinc-800">
+                            <button type="submit" class="account-menu-item w-full flex items-center gap-2 px-3 rounded text-red-300 hover:bg-zinc-800">
                                 <i class="fa fa-right-from-bracket" aria-hidden="true"></i> <?= $tr('ui.sign_out') ?>
                             </button>
                         </form>
                     </div>
                 </details>
-                <div class="mt-3 flex items-center gap-4">
+                <div class="sidebar-account-actions flex items-center gap-3 px-2">
                     <div class="relative">
                         <button type="button" id="status-menu-toggle" class="text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-2">
                             <span class="flex items-center gap-2 <?= htmlspecialchars($currentUser->effective_status_text_class ?? User::presenceStatusTextClass($currentUser->effective_status ?? 'online'), ENT_QUOTES, 'UTF-8') ?>" id="sidebar-user-status">
@@ -355,7 +369,7 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
                         </div>
                     </div>
                     <a href="<?= htmlspecialchars(base_url('/settings'), ENT_QUOTES, 'UTF-8') ?>" class="text-zinc-300 hover:text-zinc-100"><i class="fa fa-cog"></i> <?= $tr('ui.settings') ?></a>
-                    <button type="button" id="notification-history-launcher" class="ml-auto h-8 w-8 shrink-0 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800"
+                    <button type="button" id="notification-history-launcher" data-tour-stop="notifications" class="ml-auto h-8 w-8 shrink-0 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800"
                             aria-label="<?= $tr('ui.toggle_notification_history') ?>" aria-controls="notification-history-list" aria-expanded="false">
                         <i class="fa-regular fa-bell" aria-hidden="true"></i>
                     </button>
@@ -365,20 +379,7 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
 
         <?php require __DIR__ . '/../partials/app-main.php'; ?>
 
-        <dialog id="chat-switcher" class="conversation-switcher" aria-labelledby="chat-switcher-label" data-empty-label="<?= $tr('ui.no_chat_matches') ?>">
-            <div class="conversation-switcher-heading">
-                <h2 id="chat-switcher-label"><?= $tr('ui.switch_conversation') ?></h2>
-                <button type="button" id="close-chat-switcher" class="conversation-switcher-close" aria-label="<?= $tr('ui.close') ?>">
-                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-                </button>
-            </div>
-            <form id="chat-switcher-form" role="search">
-                <input type="search" id="chat-switcher-input" name="find" autofocus autocomplete="off" maxlength="80"
-                       aria-label="<?= $tr('ui.filter_conversations') ?>" placeholder="<?= $tr('ui.filter_conversations') ?>">
-            </form>
-            <p id="chat-switcher-empty" role="status" hidden></p>
-            <ul id="chat-switcher-results"></ul>
-        </dialog>
+        <?php require __DIR__ . '/../partials/sidebar-search-dialogs.php'; ?>
         <?php require __DIR__ . '/../partials/thread-dialog.php'; ?>
         <aside id="notification-history-panel" class="notification-history-empty w-20 shrink-0 border-l border-zinc-800 bg-zinc-900/90 flex flex-col"
                aria-label="<?= $tr('ui.notifications') ?>" inert>
@@ -662,6 +663,9 @@ $modernInterface = !($renderMainOnly ?? false) && Setting::get('interface_style'
             <button data-app-action="reload-page" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition"><?= $tr('ui.refresh_page') ?></button>
         </div>
     </div>
+<?php if ($currentUser): ?>
+    <?php require __DIR__ . '/../partials/user-tour-dialog.php'; ?>
+<?php endif; ?>
 </body>
 <script nonce="<?= \Causette\Security\ContentSecurityPolicy::nonce() ?>">
     window.CAUSETTE_BASE_PATH = <?= \Causette\View\HtmlJson::encode(defined('CAUSETTE_PUBLIC_PATH') ? CAUSETTE_PUBLIC_PATH : '') ?>;

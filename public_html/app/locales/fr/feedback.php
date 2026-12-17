@@ -50,6 +50,7 @@ return [
     'settings_saved' => 'Paramètres enregistrés.',
     'attachments_saved' => 'Paramètres des pièces jointes enregistrés.',
     'captcha_saved' => 'Paramètres CAPTCHA enregistrés.',
+    'captcha_settings_invalid' => 'Sélectionnez un fournisseur CAPTCHA compatible et saisissez les deux clés lors de son activation ou du changement de clé de site.',
     'announcement_saved' => 'Annonce enregistrée.',
     'storage_recalculated' => 'Taille du stockage recalculée.',
     'invite_limit' => 'Limite d’invitations atteinte. Vous ne pouvez pas générer d’autres codes pour le moment.',
@@ -85,4 +86,6 @@ return [
     'totp_setup_expired' => 'La session de configuration a expiré. Réessayez.',
     'totp_invalid_code' => 'Code invalide. Réessayez.',
     'totp_password_invalid' => 'Mot de passe incorrect.',
+    'friendship_scope_saved' => 'Réglage des amitiés automatiques enregistré.',
+    'friendship_scope_invalid' => 'Choisissez une option valide pour les amitiés automatiques.',
 ];

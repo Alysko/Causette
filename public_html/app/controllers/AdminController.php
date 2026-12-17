@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../core/SecretSettings.php';
 require_once __DIR__ . '/../core/MailDelivery.php';
 require_once __DIR__ . '/../core/PushEndpoint.php';
+require_once __DIR__ . '/../modules/captcha/CaptchaManager.php';
 
 use Causette\Localization\DisplayPreferences;
 use Causette\Mail\MailDelivery;
@@ -118,26 +119,19 @@ class AdminController extends Controller {
         $this->settingsSaveResult('more_saved');
     }
 
-    public function saveCaptchaSettings() {
+    public function saveCaptchaSettings(): void {
         $this->requireAdminUser();
-        Auth::csrfValidate();
-
-        $provider = trim((string)($_POST['captcha_provider'] ?? ''));
-        $validProviders = ['', 'cloudflare-turnstile', 'google-recaptcha-v2'];
-        if (!in_array($provider, $validProviders, true)) {
-            $provider = '';
-        }
-
-        Setting::set('captcha_provider', $provider);
-
-        if ($provider !== '') {
-            $siteKey = trim((string)($_POST['captcha_site_key'] ?? ''));
-            Setting::set('captcha_site_key', $siteKey);
-
-            $secretKey = trim((string)($_POST['captcha_secret_key'] ?? ''));
-            if ($secretKey !== '') {
-                Setting::set('captcha_secret_key', $secretKey);
-            }
+        Auth::csrfValidate(403);
+        try {
+            CaptchaManager::saveSettings($_POST);
+        } catch (InvalidArgumentException) {
+            $this->flash('error', 'captcha_settings_invalid');
+            $this->redirect('/settings');
+            return;
+        } catch (RuntimeException | JsonException) {
+            $this->flash('error', 'integration_storage_error');
+            $this->redirect('/settings');
+            return;
         }
 
         $this->flash('success', 'captcha_saved');
@@ -196,6 +190,7 @@ class AdminController extends Controller {
             $user = $_POST['mail_user'] ?? '';
             $password = $_POST['mail_pass'] ?? '';
             if (!is_string($host) || !is_string($port) || !is_string($user) || !is_string($password)
+                || trim($host) === '' || trim($user) === ''
                 || (trim($port) !== '' && filter_var(trim($port), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]) === false)
             ) {
                 $this->flash('error', 'mail_settings_invalid');

@@ -85,6 +85,8 @@ final class Database
 
     public static function query(string $sql, array $values = []): FixtureResult
     {
+        if ($sql === 'SELECT DATABASE()') return new FixtureResult('notification_fixture');
+        if ($sql === 'SELECT GET_LOCK(?, 5)' || $sql === 'SELECT RELEASE_LOCK(?)') return new FixtureResult(1);
         if (str_starts_with($sql, 'INSERT INTO settings')) {
             self::$settings[$values[0]] = $values[1];
             return new FixtureResult();
@@ -121,7 +123,10 @@ final class Database
         if (str_starts_with($sql, 'SELECT id FROM friends WHERE friend_id')) {
             return new FixtureResult((self::$friends[$reversePair] ?? null) === 'accepted' ? (object) ['id' => 1] : false);
         }
-        if (str_starts_with($sql, 'INSERT IGNORE INTO friends')) {
+        if (str_starts_with($sql, 'DELETE FROM friends')) {
+            return new FixtureResult();
+        }
+        if (str_starts_with($sql, 'INSERT INTO friends')) {
             self::$friends[$pair] = 'pending';
             return new FixtureResult(affectedRows: 1);
         }

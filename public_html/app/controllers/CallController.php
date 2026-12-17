@@ -2,6 +2,7 @@
 
 use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
+use Causette\Calls\CallConversation;
 use Causette\Calls\CallHistoryText;
 use Causette\Calls\CallSignals;
 use Causette\Calls\CallTurnConfiguration;
@@ -91,11 +92,12 @@ class CallController extends Controller {
         $count = (int)Database::query(
             "SELECT COUNT(*)
              FROM calls c
+             JOIN chats ch ON ch.id = c.chat_id
              JOIN call_participants cp ON cp.call_id = c.id
              JOIN chat_members cm ON cm.chat_id = c.chat_id AND cm.user_id = cp.user_id
              WHERE c.status = 'active'
                AND cp.user_id = ?
-               AND cp.left_at IS NULL" . $excludeChatFilter,
+               AND cp.left_at IS NULL" . CallConversation::liveFilter() . $excludeChatFilter,
             $params
         )->fetchColumn();
 
@@ -290,8 +292,8 @@ class CallController extends Controller {
         $connection->beginTransaction();
         try {
             // Serialize creation in a conversation and concurrent joins by one account.
-            $chat = Database::query("SELECT id, type FROM chats WHERE id = ? FOR UPDATE", [$chatId])->fetch();
-            if (!$chat) {
+            $chat = CallConversation::lock($chatId);
+            if (!CallConversation::isLive($chat)) {
                 $connection->rollBack();
                 $this->callError('chat_not_found', 404);
                 return;
@@ -420,34 +422,16 @@ class CallController extends Controller {
         Auth::requireAuth();
         Auth::csrfValidate();
 
-        $callId = (int)($_POST['call_id'] ?? 0);
         $user = Auth::user();
-        $userId = (int)$user->id;
+        $this->changeCallState($user, 'decline');
+    }
 
-        if ($callId <= 0) {
-            $this->callError('invalid_call', 400);
-        }
-
-        $call = Database::query(
-            "SELECT c.id, c.chat_id, c.started_by, c.status, ch.chat_number, ch.type AS chat_type
-             FROM calls c
-             JOIN chats ch ON ch.id = c.chat_id
-             WHERE c.id = ?",
-            [$callId]
-        )->fetch();
-        if (!$call) {
-            $this->callError('call_not_found', 404);
-        }
-
-        $member = Database::query(
-            "SELECT id FROM chat_members WHERE chat_id = ? AND user_id = ?",
-            [(int)$call->chat_id, $userId]
-        )->fetch();
-        if (!$member) {
-            $this->callError('access_denied', 403);
-        }
-
-        $this->upsertActiveParticipant((int)$callId, $userId, 0);
+    private function declineActiveCall(object $call, object $chat, object $user): array {
+        $callId = (int) $call->id;
+        $userId = (int) $user->id;
+        $chatId = (int) $chat->id;
+        $isGroup = Chat::isGroupType($chat->type);
+        $this->upsertActiveParticipant($callId, $userId, 0);
 
         $leaveStatement = Database::query(
             "UPDATE call_participants
@@ -457,12 +441,12 @@ class CallController extends Controller {
             [$callId, $userId]
         );
 
-        if (Chat::isGroupType($call->chat_type ?? null) && $leaveStatement->rowCount() > 0) {
-            $this->appendGroupCallPresenceMessage((int)$call->chat_id, $userId, 'left');
+        if ($isGroup && $leaveStatement->rowCount() > 0) {
+            $this->appendGroupCallPresenceMessage($chatId, $userId, 'left');
         }
 
         $ended = false;
-        if (!Chat::isGroupType($call->chat_type ?? null) && (string)($call->status ?? '') === 'active') {
+        if (!$isGroup) {
             Database::query(
                 "UPDATE call_participants
                  SET left_at = COALESCE(left_at, NOW())
@@ -482,65 +466,52 @@ class CallController extends Controller {
 
             if ($endStatement->rowCount() > 0) {
                 $ended = true;
-                $this->appendPrivateCallDeclinedMessage((int)$call->chat_id, $userId);
+                $this->appendPrivateCallDeclinedMessage($chatId, $userId);
             }
         }
 
-        $notifiedCaller = false;
-        if ((int)$call->started_by > 0 && (int)$call->started_by !== $userId && (string)($call->status ?? '') === 'active') {
-            $locale = DisplayPreferences::localeForRecipient((int) $call->started_by);
-            Notification::create(
-                (int)$call->started_by,
+        $starterId = (int) $call->started_by;
+        $notifiedCaller = $starterId > 0 && $starterId !== $userId;
+        if ($notifiedCaller) {
+            $locale = DisplayPreferences::localeForRecipient($starterId);
+            Notification::createInAppBatch([[
+                $starterId,
                 'call',
                 $locale->text('notifications.call_declined_title'),
                 $locale->text('notifications.call_declined_message', ['username' => (string) $user->username]),
-                '/c/' . User::formatUserNumber((int)$call->chat_number)
-            );
-            $notifiedCaller = true;
+                '/c/' . User::formatUserNumber((int) $chat->chat_number),
+            ]]);
         }
 
-        $this->json(['success' => true, 'notified_caller' => $notifiedCaller, 'ended' => $ended]);
+        return ['success' => true, 'notified_caller' => $notifiedCaller, 'ended' => $ended];
     }
 
     public function endCall() {
         Auth::requireAuth();
         Auth::csrfValidate();
-        $callId = (int)($_POST['call_id'] ?? 0);
-        $userId = Auth::user()->id;
+        $this->changeCallState(Auth::user(), 'end');
+    }
 
-        $call = Database::query(
-            "SELECT c.id, c.chat_id, c.status, ch.type AS chat_type
-             FROM calls c
-             JOIN chats ch ON ch.id = c.chat_id
-             WHERE c.id = ?",
-            [$callId]
-        )->fetch();
-        if (!$call) {
-            $this->callError('call_not_found', 404);
-        }
-
-        $member = Database::query("SELECT id FROM chat_members WHERE chat_id = ? AND user_id = ?", [$call->chat_id, $userId])->fetch();
-        if (!$member) {
-            $this->callError('access_denied', 403);
-        }
-
-                $leaveStatement = Database::query(
+    private function finishParticipation(object $call, object $chat, int $userId, bool $end): array {
+        $callId = (int) $call->id;
+        $leaveStatement = Database::query(
             "UPDATE call_participants
-             SET left_at = COALESCE(left_at, NOW())
+             SET left_at = CURRENT_TIMESTAMP
              WHERE call_id = ?
-               AND user_id = ?",
+               AND user_id = ? AND left_at IS NULL",
             [$callId, $userId]
         );
 
-        if ((string)($call->status ?? '') !== 'active') {
-            $this->json(['success' => true, 'ended' => true]);
+        if (Chat::isGroupType($chat->type)) {
+            if ($leaveStatement->rowCount() > 0) {
+                $this->appendGroupCallPresenceMessage((int) $chat->id, $userId, 'left');
+            }
+            $ended = $this->closeEmptyGroupCall($callId);
+            return $end ? ['success' => true, 'ended' => $ended] : ['success' => true];
         }
 
-        if (Chat::isGroupType($call->chat_type ?? null)) {
-            if ($leaveStatement->rowCount() > 0) {
-                $this->appendGroupCallPresenceMessage((int)$call->chat_id, (int)$userId, 'left');
-            }
-            $this->json(['success' => true, 'ended' => $this->closeEmptyGroupCall((int)$callId)]);
+        if (!$end) {
+            return ['success' => true];
         }
 
         $remainingParticipants = (int)Database::query(
@@ -576,48 +547,83 @@ class CallController extends Controller {
             }
         }
 
-        $this->json(['success' => true, 'ended' => $ended]);
+        return ['success' => true, 'ended' => $ended];
     }
 
     public function leaveCall() {
         Auth::requireAuth();
         Auth::csrfValidate();
+        $this->changeCallState(Auth::user(), 'leave');
+    }
 
-        $callId = (int)($_POST['call_id'] ?? 0);
-        $userId = Auth::user()->id;
-
-        if ($callId <= 0) {
+    private function changeCallState(object $user, string $action): void {
+        $callId = CallSignals::id($_POST['call_id'] ?? null, 1);
+        if ($callId === null) {
             $this->callError('invalid_call', 400);
             return;
         }
 
-        $call = Database::query(
-            "SELECT c.id, c.chat_id, ch.type AS chat_type
-             FROM calls c
-             JOIN chats ch ON ch.id = c.chat_id
-             WHERE c.id = ?
-               AND c.status = 'active'",
+        $chatId = (int) Database::query(
+            'SELECT chat_id FROM calls WHERE id = ?',
             [$callId]
-        )->fetch();
-
-        if (!$call) {
-            $this->json(['success' => true]);
+        )->fetchColumn();
+        if ($chatId <= 0) {
+            if ($action === 'leave') {
+                $this->json(['success' => true]);
+                return;
+            }
+            $this->callError('call_not_found', 404);
             return;
         }
 
-        $leaveStatement = Database::query(
-            "UPDATE call_participants
-             SET left_at = COALESCE(left_at, NOW())
-             WHERE call_id = ? AND user_id = ? AND left_at IS NULL",
-            [$callId, $userId]
-        );
+        $connection = Database::getInstance();
+        $connection->beginTransaction();
+        try {
+            $chat = CallConversation::lock($chatId);
+            $member = $chat !== null && Database::query(
+                'SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?',
+                [$chatId, (int) $user->id],
+            )->fetchColumn();
+            if (!$member) {
+                $connection->rollBack();
+                $this->callError('access_denied', 403);
+                return;
+            }
 
-        if (Chat::isGroupType($call->chat_type ?? null) && $leaveStatement->rowCount() > 0) {
-            $this->appendGroupCallPresenceMessage((int)$call->chat_id, (int)$userId, 'left');
-            $this->closeEmptyGroupCall((int)$callId);
+            $call = CallConversation::isLive($chat) ? Database::query(
+                "SELECT id, started_by FROM calls WHERE id = ? AND chat_id = ? AND status = 'active' FOR UPDATE",
+                [$callId, $chatId],
+            )->fetch() : false;
+            if (!$call) {
+                $response = match ($action) {
+                    'decline' => ['success' => true, 'notified_caller' => false, 'ended' => false],
+                    'end' => ['success' => true, 'ended' => true],
+                    'leave' => ['success' => true],
+                };
+            } else {
+                $response = $action === 'decline'
+                    ? $this->declineActiveCall($call, $chat, $user)
+                    : $this->finishParticipation($call, $chat, (int) $user->id, $action === 'end');
+            }
+            $connection->commit();
+        } finally {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
         }
 
-        $this->json(['success' => true]);
+        if ($response['notified_caller'] ?? false) {
+            $this->sendCallPush((int) $call->started_by, 'call');
+        }
+        $this->json($response);
+    }
+
+    private function sendCallPush(int $userId, string $type): void {
+        try {
+            WebPushService::sendForNotification($userId, $type);
+        } catch (Throwable) {
+            WebPushService::reportUnexpectedFailure();
+        }
     }
 
     public function pokeMember() {
@@ -631,26 +637,45 @@ class CallController extends Controller {
 
         if ($chatId <= 0 || $targetUserId <= 0) {
             $this->callError('invalid_poke', 400);
+            return;
         }
 
         if ($targetUserId === $userId) {
             $this->callError('cannot_poke_self', 400);
+            return;
         }
 
-        $chat = Database::query(
-            "SELECT id, chat_number, type
-             FROM chats
-             WHERE id = ?",
-            [$chatId]
-        )->fetch();
-        if (!$chat) {
-            $this->callError('chat_not_found', 404);
+        $connection = Database::getInstance();
+        $connection->beginTransaction();
+        try {
+            $error = $this->pokeActiveGroup($chatId, $targetUserId, $user);
+            if ($error === null) {
+                $connection->commit();
+            }
+        } finally {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
         }
 
+        if ($error !== null) {
+            $this->callError(...$error);
+            return;
+        }
+        $this->sendCallPush($targetUserId, 'poke');
+        $this->json(['success' => true]);
+    }
+
+    private function pokeActiveGroup(int $chatId, int $targetUserId, object $user): ?array {
+        $chat = CallConversation::lock($chatId);
+        if (!CallConversation::isLive($chat)) {
+            return ['chat_not_found', 404];
+        }
         if (!Chat::isGroupType($chat->type ?? null)) {
-            $this->callError('pokes_require_group', 400);
+            return ['pokes_require_group', 400];
         }
 
+        $userId = (int) $user->id;
         $isRequesterMember = Database::query(
             "SELECT id
              FROM chat_members
@@ -660,7 +685,7 @@ class CallController extends Controller {
             [$chatId, $userId]
         )->fetch();
         if (!$isRequesterMember) {
-            $this->callError('access_denied', 403);
+            return ['access_denied', 403];
         }
 
         $isTargetMember = Database::query(
@@ -672,7 +697,7 @@ class CallController extends Controller {
             [$chatId, $targetUserId]
         )->fetch();
         if (!$isTargetMember) {
-            $this->callError('peer_not_in_group', 404);
+            return ['peer_not_in_group', 404];
         }
 
         $activeCall = Database::query(
@@ -685,16 +710,16 @@ class CallController extends Controller {
             [$chatId]
         )->fetch();
         if (!$activeCall) {
-            $this->callError('no_active_group_call', 409);
+            return ['no_active_group_call', 409];
         }
 
         $callId = (int)($activeCall->id ?? 0);
         if ($callId <= 0 || !$this->isUserActivelyInCall($callId, $userId)) {
-            $this->callError('join_before_poking', 409);
+            return ['join_before_poking', 409];
         }
 
         if ($this->isUserActivelyInCall($callId, $targetUserId)) {
-            $this->callError('peer_already_in_call', 409);
+            return ['peer_already_in_call', 409];
         }
 
         $locale = DisplayPreferences::localeForRecipient($targetUserId);
@@ -703,14 +728,14 @@ class CallController extends Controller {
             $senderUsername = $locale->text('notifications.someone');
         }
 
-        Notification::create(
+        Notification::createInAppBatch([[
             $targetUserId,
             'poke',
             $locale->text('notifications.call_poke_title'),
             $locale->text('notifications.call_poke_message', ['username' => $senderUsername]),
-            '/c/' . User::formatUserNumber((int)$chat->chat_number) . '?join_call=1&join_source=poke&call_id=' . $callId
-        );
+            '/c/' . User::formatUserNumber((int)$chat->chat_number) . '?join_call=1&join_source=poke&call_id=' . $callId,
+        ]]);
 
-        $this->json(['success' => true]);
+        return null;
     }
 }

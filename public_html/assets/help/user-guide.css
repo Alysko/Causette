@@ -1,0 +1,96 @@
+:root {
+    color-scheme: light dark;
+    --page: #fafaf9;
+    --text: #222725;
+    --muted: #4a5750;
+    --border: #cbd6d0;
+    --link: #086244;
+    background: var(--page);
+    color: var(--text);
+    font: 100%/1.65 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #171a19;
+        --text: #edf2ef;
+        --muted: #b7c3bb;
+        --border: #45554d;
+        --link: #89ebbe;
+    }
+}
+
+body {
+    box-sizing: border-box;
+    max-width: 56rem;
+    margin: 0 auto;
+    padding: 2rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+a {
+    color: var(--link);
+    text-underline-offset: .15em;
+    overflow-wrap: anywhere;
+}
+
+a:focus-visible {
+    outline: .15rem solid currentColor;
+    outline-offset: .2rem;
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1.3rem;
+}
+
+h1,
+h2 {
+    line-height: 1.2;
+    margin-bottom: .6rem;
+}
+
+section {
+    margin-top: 2.5rem;
+    border-top: 1px solid var(--border);
+}
+
+figure {
+    margin: 1.5rem 0;
+}
+
+figure a {
+    display: block;
+}
+
+img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: .5rem;
+    box-sizing: border-box;
+}
+
+figcaption {
+    color: var(--muted);
+    font-size: .9rem;
+    margin-top: .5rem;
+}
+
+ul {
+    padding-inline-start: 1.35rem;
+}
+
+li + li,
+dt:not(:first-child) {
+    margin-top: .65rem;
+}
+
+dt {
+    font-weight: 700;
+}
+
+dd {
+    margin: 0;
+}

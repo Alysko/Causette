@@ -141,6 +141,12 @@ $renderPostReactionBadges = static function (int $postId, array $reactions) use 
             <?php if (($friendshipStatus ?? null) === 'accepted'): ?>
             <?php if (!empty($personalChatNumber ?? null)): ?>
             <a href="<?= htmlspecialchars(base_url('/c/' . $personalChatNumber), ENT_QUOTES, 'UTF-8') ?>" class="<?= htmlspecialchars($profileActionSuccessClass, ENT_QUOTES, 'UTF-8') ?>"><i class="fa fa-comment-dots text-xs"></i> <?= $tr('ui.personal_chat') ?></a>
+            <?php else: ?>
+            <form method="post" action="<?= htmlspecialchars(base_path('/friends/chat'), ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="user_id" value="<?= (int)$profile->id ?>">
+                <button type="submit" class="<?= htmlspecialchars($profileActionSuccessClass, ENT_QUOTES, 'UTF-8') ?>"><i class="fa fa-comment-dots text-xs"></i> <?= $tr('ui.personal_chat') ?></button>
+            </form>
             <?php endif; ?>
             <button type="button" data-app-action="toggle-favorite-user" data-user-id="<?= (int)$profile->id ?>" data-favorite="<?= !empty($isFavorite ?? false) ? '0' : '1' ?>" class="<?= htmlspecialchars(!empty($isFavorite ?? false) ? $profileActionNeutralClass : $profileActionWarnClass, ENT_QUOTES, 'UTF-8') ?>">
                 <i class="fa <?= !empty($isFavorite ?? false) ? 'fa-star-half-stroke' : 'fa-star' ?> text-xs"></i>

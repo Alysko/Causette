@@ -4,7 +4,9 @@ require_once __DIR__ . '/../../vendor/phpqrcode/qrcode.php';
 require_once __DIR__ . '/../core/AuthChallenge.php';
 require_once __DIR__ . '/../core/MailDelivery.php';
 require_once __DIR__ . '/../core/CallVideoPreferences.php';
+require_once __DIR__ . '/../core/FriendshipScope.php';
 
+use Causette\Accounts\FriendshipScope;
 use Causette\Calls\CallVideoPreferences;
 use Causette\Localization\DisplayPreferences;
 use Causette\Mail\MailDelivery;
@@ -158,6 +160,7 @@ class SettingsController extends Controller {
             'topLoadingBarEnabled' => $topLoadingBarEnabled,
             'systemMessagesAutoCombineEnabled' => $systemMessagesAutoCombineEnabled,
             'fontSizePreference' => $fontSizePreference,
+            'friendshipScope' => FriendshipScope::mode($userId),
             'usernameCanChangeNow' => $usernameChangeAvailableAt === null,
             'usernameChangeAvailableAt' => $usernameChangeAvailableAt,
             'invitesEnabled' => $invitesEnabled,

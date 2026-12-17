@@ -138,9 +138,19 @@ CREATE TABLE IF NOT EXISTS friends (
 	friend_id INT NOT NULL,
 	status ENUM('pending','accepted','rejected') DEFAULT 'pending',
 	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	auto_by_user TINYINT(1) NOT NULL DEFAULT 0,
+	auto_by_friend TINYINT(1) NOT NULL DEFAULT 0,
+	auto_excluded TINYINT(1) NOT NULL DEFAULT 0,
 	FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
 	FOREIGN KEY (friend_id) REFERENCES users(id) ON DELETE CASCADE,
 	UNIQUE KEY (user_id, friend_id)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS friendship_modes (
+	user_id INT PRIMARY KEY,
+	mode ENUM('current','future') NOT NULL,
+	CONSTRAINT fk_friendship_modes_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+	KEY idx_friendship_modes_mode (mode, user_id)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS friend_favorites (
@@ -252,16 +262,21 @@ CREATE TABLE IF NOT EXISTS messages (
 	chat_id INT NOT NULL,
 	user_id INT NOT NULL,
 	content TEXT NOT NULL,
+	link_preview_data MEDIUMTEXT COLLATE utf8mb4_bin NULL,
 	quoted_message_id INT NULL,
 	quoted_user_id INT NULL,
 	quoted_content TEXT NULL,
+	poll_id BIGINT NULL DEFAULT NULL,
+	poll_backfilled TINYINT(1) NOT NULL DEFAULT 0,
 	bot_name VARCHAR(100) NULL,
 	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 	edited_at TIMESTAMP NULL,
 	FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE,
 	FOREIGN KEY (user_id) REFERENCES users(id),
 	FOREIGN KEY (quoted_message_id) REFERENCES messages(id) ON DELETE SET NULL,
-	FOREIGN KEY (quoted_user_id) REFERENCES users(id) ON DELETE SET NULL
+	FOREIGN KEY (quoted_user_id) REFERENCES users(id) ON DELETE SET NULL,
+	UNIQUE KEY uniq_messages_poll (poll_id),
+	CONSTRAINT fk_messages_poll FOREIGN KEY (poll_id) REFERENCES polls(id) ON DELETE SET NULL
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS thread_replies (
@@ -270,14 +285,23 @@ CREATE TABLE IF NOT EXISTS thread_replies (
 	user_id INT NOT NULL,
 	client_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	content TEXT NOT NULL,
+	link_preview_data MEDIUMTEXT COLLATE utf8mb4_bin NULL,
 	created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	edited_at DATETIME NULL DEFAULT NULL,
 	deleted_at DATETIME NULL DEFAULT NULL,
 	original_content_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL,
+	quoted_reply_id INT NULL DEFAULT NULL,
 	CONSTRAINT fk_thread_replies_root FOREIGN KEY (root_id) REFERENCES messages(id) ON DELETE CASCADE,
 	CONSTRAINT fk_thread_replies_author FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
 	UNIQUE KEY uniq_thread_reply_request (root_id, user_id, client_key),
-	KEY idx_thread_reply_page (root_id, id)
+	UNIQUE KEY idx_thread_reply_page (root_id, id)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS thread_reply_pins (
+	root_id INT NOT NULL,
+	reply_id INT NOT NULL,
+	PRIMARY KEY (root_id),
+	CONSTRAINT fk_thread_pin_reply FOREIGN KEY (root_id, reply_id) REFERENCES thread_replies(root_id, id) ON DELETE CASCADE
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS thread_followers (
@@ -286,6 +310,15 @@ CREATE TABLE IF NOT EXISTS thread_followers (
 	PRIMARY KEY (root_id, user_id),
 	CONSTRAINT fk_thread_followers_root FOREIGN KEY (root_id) REFERENCES messages(id) ON DELETE CASCADE,
 	CONSTRAINT fk_thread_followers_account FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS thread_read_states (
+	root_id INT NOT NULL,
+	user_id INT NOT NULL,
+	last_read_reply_id INT NOT NULL,
+	PRIMARY KEY (root_id, user_id),
+	CONSTRAINT fk_thread_read_states_root FOREIGN KEY (root_id) REFERENCES messages(id) ON DELETE CASCADE,
+	CONSTRAINT fk_thread_read_states_account FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS thread_reply_reactions (

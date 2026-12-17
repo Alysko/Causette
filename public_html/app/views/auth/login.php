@@ -20,6 +20,9 @@
         } elseif ($flashError === 'captcha_failed') {
             $toastMessage = $locale->text('login.captcha');
             $toastKind = 'error';
+        } elseif ($flashError === 'captcha_unavailable') {
+            $toastMessage = $locale->text('ui.captcha_unavailable');
+            $toastKind = 'error';
         } elseif ($flashError === 'mfa_unavailable') {
             $toastMessage = $locale->text('login.mfa_unavailable');
             $toastKind = 'error';

@@ -50,6 +50,7 @@ return [
     'settings_saved' => 'Settings saved.',
     'attachments_saved' => 'Attachment settings saved.',
     'captcha_saved' => 'Captcha settings saved.',
+    'captcha_settings_invalid' => 'Select a supported CAPTCHA provider and enter both keys when enabling it or changing its site key.',
     'announcement_saved' => 'Announcement saved.',
     'storage_recalculated' => 'Storage size recalculated.',
     'invite_limit' => 'Invite limit reached. You cannot generate more codes right now.',
@@ -85,4 +86,6 @@ return [
     'totp_setup_expired' => 'Setup session expired. Please try again.',
     'totp_invalid_code' => 'Invalid code. Please try again.',
     'totp_password_invalid' => 'Incorrect password.',
+    'friendship_scope_saved' => 'Automatic friendship setting saved.',
+    'friendship_scope_invalid' => 'Choose a valid automatic friendship option.',
 ];

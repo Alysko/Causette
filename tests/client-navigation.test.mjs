@@ -9,12 +9,17 @@ const origin = 'https://fixture.example.test';
 const firstChat = '/community/c/0000-0000-0000-0001';
 const secondChat = '/community/c/0000-0000-0000-0002';
 
-function navigationFixture({ withGroup = false } = {}) {
+function navigationFixture({ withGroup = false, withNavigation = true, beforeTraversal } = {}) {
     const requests = [];
     const rendered = [];
     const toasts = [];
     const attributes = new Map();
     let currentLocation = new URL(`${origin}/community/`);
+    const historyEntries = [currentLocation.href];
+    const windowEvents = new Map();
+    let historyIndex = 0;
+    let restoredPopstate = null;
+    const reloads = [];
     const location = {
         get href() { return currentLocation.href; },
         set href(value) { currentLocation = new URL(value, currentLocation); },
@@ -22,7 +27,43 @@ function navigationFixture({ withGroup = false } = {}) {
         get pathname() { return currentLocation.pathname; },
         get search() { return currentLocation.search; },
         get hash() { return currentLocation.hash; },
+        reload() { reloads.push(currentLocation.href); },
     };
+    const selectHistoryEntry = index => {
+        historyIndex = index;
+        location.href = historyEntries[index];
+    };
+    const dispatchPopstate = () => windowEvents.get('popstate')?.();
+    const visitHistory = index => {
+        selectHistoryEntry(index);
+        dispatchPopstate();
+    };
+    const history = {
+        pushState(_state, _title, url) {
+            location.href = url;
+            historyIndex += 1;
+            historyEntries.splice(historyIndex, historyEntries.length - historyIndex, location.href);
+        },
+        replaceState(_state, _title, url) {
+            location.href = url;
+            historyEntries[historyIndex] = location.href;
+        },
+    };
+    const browserNavigation = withNavigation ? {
+        get currentEntry() { return { key: String(historyIndex) }; },
+        traverseTo(key) {
+            const committed = Promise.resolve().then(() => {
+                beforeTraversal?.();
+                selectHistoryEntry(Number(key));
+                restoredPopstate = setImmediate().then(dispatchPopstate);
+            });
+            return { committed, finished: committed };
+        },
+    } : undefined;
+    async function waitForHistoryRestore() {
+        await setImmediate();
+        await restoredPopstate;
+    }
     const content = [];
     const main = {
         setAttribute: (key, value) => attributes.set(key, value),
@@ -53,7 +94,8 @@ function navigationFixture({ withGroup = false } = {}) {
     const context = createContext({
         window: {
             location, CAUSETTE_BASE_PATH: '/community', CURRENT_USER_ID: 1,
-            history: { replaceState: (_state, _title, url) => { location.href = url; } },
+            history, navigation: browserNavigation,
+            addEventListener: (event, listener) => windowEvents.set(event, listener),
         },
         document: {
             addEventListener() {},
@@ -78,7 +120,7 @@ function navigationFixture({ withGroup = false } = {}) {
     context.replaceMainContentFromHtml = (html, _policy, target, options) => {
         options.beforeReplace?.();
         rendered.push(html);
-        if (options.updateHistory) location.href = target.href;
+        if (options.updateHistory) history.pushState({}, '', target.href);
         return true;
     };
     context.init = () => {};
@@ -87,7 +129,8 @@ function navigationFixture({ withGroup = false } = {}) {
         headers: { get: () => null },
         text,
     });
-    return { context, requests, rendered, attributes, location, status, reply, toasts, content };
+    context.bindClientNavigation();
+    return { context, requests, rendered, attributes, location, status, reply, toasts, content, visitHistory, waitForHistoryRestore, reloads };
 }
 
 test('a group click acknowledges loading before the server responds', async () => {
@@ -113,6 +156,35 @@ test('conversation navigation requests the main fragment under the installed bas
     await settings;
     assert.equal(chatRequest.headers['X-Causette-View'], 'main');
     assert.equal(settingsRequest.headers['X-Causette-View'], undefined);
+});
+
+test('shared feature navigation uses the mounted URL and preserves native fallback', async () => {
+    const { context, location } = navigationFixture();
+    const options = { source: 'accept-friend', updateHistory: true };
+    const navigations = [];
+    context.window.navigateApp = async (...args) => { navigations.push(args); return true; };
+    context.navigateWithFallback('/c/0000-0000-0000-0001', options);
+    assert.deepEqual(navigations, [[firstChat, options]]);
+    assert.equal(location.pathname, '/community/');
+
+    context.window.navigateApp = async () => { throw new Error('Navigation unavailable'); };
+    context.navigateWithFallback('/c/0000-0000-0000-0002', options);
+    await setImmediate();
+    assert.equal(location.pathname, secondChat);
+});
+
+test('shared feature refresh uses a native reload only when the app refresh fails', async () => {
+    const { context, reloads, location } = navigationFixture();
+    const options = { source: 'rename-chat' };
+    const refreshes = [];
+    context.window.reloadAppView = async (...args) => { refreshes.push(args); return true; };
+    await context.reloadCurrentView(options);
+    assert.deepEqual(refreshes, [[options]]);
+    assert.deepEqual(reloads, []);
+
+    context.window.reloadAppView = async () => false;
+    await context.reloadCurrentView(options);
+    assert.deepEqual(reloads, [location.href]);
 });
 
 test('a short-lived navigation hook can unsubscribe after its request ends', async () => {
@@ -210,19 +282,73 @@ test('expired sessions still leave the current view through normal navigation', 
     assert.deepEqual(toasts, []);
 });
 
-test('a failed history navigation keeps the address aligned with the displayed group', async () => {
-    const { context, requests, rendered, location, reply } = navigationFixture();
+test('a failed history navigation keeps the displayed group and allows both history entries to be revisited', async () => {
+    const { context, requests, rendered, location, reply, visitHistory, waitForHistoryRestore } = navigationFixture();
     for (const path of [firstChat, secondChat]) {
         const navigation = context.navigateApp(path);
         reply(requests.at(-1));
         await navigation;
     }
-    location.href = firstChat;
-    const back = context.navigateApp(firstChat, { source: 'popstate', updateHistory: false, force: true });
+    visitHistory(1);
     requests[2].resolve({ ok: false, status: 503, redirected: false });
-    assert.equal(await back, false);
+    await waitForHistoryRestore();
     assert.equal(location.pathname, secondChat);
     assert.deepEqual(rendered, [firstChat, secondChat]);
+
+    visitHistory(1);
+    assert.equal(location.pathname, firstChat);
+    reply(requests[3]);
+    await setImmediate();
+    visitHistory(2);
+    reply(requests[4]);
+    await setImmediate();
+    assert.deepEqual(rendered, [firstChat, secondChat, firstChat, secondChat]);
+    assert.equal(location.pathname, secondChat);
+});
+
+test('without history traversal support a failed history request reloads the destination entry', async () => {
+    const { context, requests, location, reply, visitHistory, reloads } = navigationFixture({ withNavigation: false });
+    const first = context.navigateApp(firstChat);
+    reply(requests[0]);
+    await first;
+
+    visitHistory(0);
+    requests[1].resolve({ ok: false, status: 503, redirected: false });
+    await setImmediate();
+    assert.equal(location.pathname, '/community/');
+    assert.deepEqual(reloads, [`${origin}/community/`]);
+});
+
+test('returning to the displayed group after a failed Back request keeps a newer link click active', async () => {
+    let openingSettings;
+    const { context, requests, location, reply, visitHistory, waitForHistoryRestore } = navigationFixture({
+        beforeTraversal() { openingSettings = context.navigateApp('/community/settings', { source: 'click' }); },
+    });
+    const first = context.navigateApp(firstChat);
+    reply(requests[0]);
+    await first;
+
+    visitHistory(0);
+    requests[1].resolve({ ok: false, status: 503, redirected: false });
+    await waitForHistoryRestore();
+    assert.equal(requests[2].signal.aborted, false);
+    reply(requests[2]);
+    await openingSettings;
+    assert.equal(location.pathname, '/community/settings');
+});
+
+test('clicking the displayed group during Back finishes with the address on that group', async () => {
+    const { context, requests, location, reply, visitHistory } = navigationFixture();
+    const first = context.navigateApp(firstChat);
+    reply(requests[0]);
+    await first;
+
+    visitHistory(0);
+    const reopen = context.navigateApp(firstChat, { source: 'click' });
+    assert.equal(requests[1].signal.aborted, true);
+    reply(requests[2]);
+    await reopen;
+    assert.equal(location.pathname, firstChat);
 });
 
 async function revisitFirstGroup() {

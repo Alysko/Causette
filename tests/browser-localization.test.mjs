@@ -7,6 +7,23 @@ const notifications = readFileSync(new URL('../public_html/assets/js/notificatio
 const users = readFileSync(new URL('../public_html/assets/js/user.js', import.meta.url), 'utf8');
 const threads = readFileSync(new URL('../public_html/assets/js/threads.js', import.meta.url), 'utf8');
 
+test('administrator account actions show the localized sign-in prompt when reauthentication is required', async () => {
+    const feedback = [];
+    const context = createContext({
+        window: {},
+        postForm: async () => ({ error: 'Se reconnecter', reauthentication_required: true }),
+        getCsrfToken: () => 'fixture-form-token',
+        uiActionError: () => 'Impossible de modifier le rôle',
+        showToast: (...message) => feedback.push(message),
+    });
+    runInContext(users, context);
+    context.getAdminUserState = () => ({ role: 'user', isBanned: false });
+    await context.performAdminUserRoleAction(2);
+    await context.performAdminUserBanAction(2);
+    await context.performDeleteAdminUser(2);
+    assert.deepEqual(feedback, Array.from({ length: 3 }, () => ['Se reconnecter', 'error']));
+});
+
 test('permission badges use the account language without changing their state', () => {
     const labels = {
         permission_allowed: 'Autorisé',
@@ -133,6 +150,36 @@ test('the newest search keeps its results when an older response arrives late', 
     assert.match(results.innerHTML, /no_saved_messages/);
 });
 
+test('a late username suggestion cannot replace a newer query', async () => {
+    const input = { value: 'm', setCustomValidity() {} };
+    const results = { innerHTML: '', isConnected: true };
+    const requests = [];
+    const panel = { querySelector: (selector) => selector === 'input' ? input : results };
+    const context = createContext({
+        document: {}, AbortController, URLSearchParams,
+        setTimeout: (callback) => callback(),
+        fetch: (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve })),
+        appPath: path => path,
+        uiText: key => key, escapeHtml: String, formatNumber: String,
+        renderAvatarMarkup: () => '', presenceLabel: () => '',
+    });
+    runInContext(users, context);
+    context.replaceElementMarkup = (node, markup) => { node.innerHTML = markup; };
+    const older = context.searchUsers({ type: 'input' }, panel);
+    await Promise.resolve();
+    input.value = 'morgan';
+    const newer = context.searchUsers({ type: 'input' }, panel);
+    await Promise.resolve();
+    assert.ok(requests[0].signal.aborted);
+    assert.match(requests[0].url, /[?&]q=m&suggest=1$/);
+    assert.match(requests[1].url, /[?&]q=morgan&suggest=1$/);
+    requests[1].resolve({ ok: true, json: async () => ({ users: [{ username: 'Morgan' }] }) });
+    await newer;
+    requests[0].resolve({ ok: true, json: async () => ({ users: [] }) });
+    await older;
+    assert.match(results.innerHTML, /Morgan/);
+});
+
 test('message search opens ordinary messages and exact thread replies inside the mounted app', async () => {
     const results = { innerHTML: '', isConnected: true, querySelectorAll: () => [] };
     const commonFields = {
@@ -165,16 +212,29 @@ test('message search opens ordinary messages and exact thread replies inside the
     assert.match(results.innerHTML, /search_thread_reply/);
 });
 
-test('a thread reply deep link focuses the reply and polling updates text without replacing attachments', async () => {
+function threadFixtureNodes(onScroll = () => {}) {
     const nodes = new Map();
-    let scrolledReply;
+    const matches = (node, selector) => {
+        if (selector.startsWith('.')) return node.className?.split(' ').includes(selector.slice(1));
+        const attribute = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(selector);
+        if (!attribute) return false;
+        const [, name, expected] = attribute;
+        const value = name.startsWith('data-')
+            ? node.dataset?.[name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())]
+            : node.attributes?.[name];
+        return value !== undefined && (expected === undefined || value === expected);
+    };
     function element() {
         return {
             dataset: {},
+            className: '',
             children: [],
             attributes: {},
+            get firstElementChild() { return this.children[0] ?? null; },
             setAttribute(name, value) { this.attributes[name] = value; },
             getAttribute(name) { return this.attributes[name]; },
+            removeAttribute(name) { delete this.attributes[name]; },
+            toggleAttribute(name, on) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name); },
             addEventListener() {},
             contains(node) { return this.children.includes(node); },
             append(...children) {
@@ -183,32 +243,62 @@ test('a thread reply deep link focuses the reply and polling updates text withou
                     this.children.push(child);
                 }
             },
-            replaceChildren(...children) { this.children = children; },
+            replaceChildren(...children) { this.children = []; this.append(...children); },
             insertBefore(child) { child.parent = this; this.children.push(child); },
+            before(...nodes) {
+                for (const node of nodes) node.parent = this.parent;
+                this.parent.children.splice(this.parent.children.indexOf(this), 0, ...nodes);
+            },
+            after(node) {
+                node.parent = this.parent;
+                this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, node);
+            },
             replaceWith(node) {
                 node.parent = this.parent;
                 this.parent.children[this.parent.children.indexOf(this)] = node;
             },
             remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
-            querySelector(selector) {
-                const existing = /^\[data-thread-reply="(\d+)"\]$/.exec(selector)?.[1];
-                if (existing) return this.children.find(child => child.dataset.threadReply === existing);
-                if (!nodes.has(selector)) nodes.set(selector, element());
-                return nodes.get(selector);
+            querySelectorAll(selector) {
+                return this.children.filter(child => typeof child === 'object').flatMap(child =>
+                    [...(matches(child, selector) ? [child] : []), ...(child.querySelectorAll?.(selector) ?? [])]);
             },
-            scrollIntoView() { scrolledReply = this.dataset.threadReply; },
+            querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
+            scrollIntoView() { onScroll(this.dataset.threadReply); },
             focus() {},
             showModal() { this.open = true; },
+            close() { this.open = false; },
         };
     }
     const dialog = element();
-    dialog.querySelector('[data-thread-form]').elements = { content: element() };
+    const fixtureNode = selector => {
+        if (!nodes.has(selector)) nodes.set(selector, element());
+        return nodes.get(selector);
+    };
+    dialog.querySelector = fixtureNode;
+    const form = fixtureNode('[data-thread-form]');
+    form.elements = {content: element()};
+    form.querySelector = selector => ['button[type="submit"]', '[data-thread-quote-preview]',
+        '[data-thread-quote-text]', '[data-thread-quote-clear]'].includes(selector) ? fixtureNode(selector) : null;
+    return {
+        dialog,
+        document: { getElementById: () => dialog, createElement: element, addEventListener() {}, visibilityState: 'visible',
+            createRange: () => ({createContextualFragment: () => element()}) },
+        getProfileUrlForUser: () => '',
+        renderAvatarMarkup: () => '',
+        createMessageContent: text => ({textContent: text}),
+        formatTimelineTimestamp: text => text,
+    };
+}
+
+test('a thread reply deep link focuses the reply and polling updates text without replacing attachments', async () => {
+    let scrolledReply;
+    const { dialog, ...fixture } = threadFixtureNodes(id => { scrolledReply = id; });
     const urls = [];
     let poll;
     const attachments = [{ original_name: 'fixture.png', is_deleted: true }];
     let refreshed = [{ id: 12, content: 'Updated reply', edited_at: '2026-12-03', attachments }];
     const context = createContext({
-        document: { getElementById: () => dialog, createElement: element, addEventListener() {}, visibilityState: 'visible' },
+        ...fixture,
         location: { search: '?thread=5&reply=12' },
         AbortController, URLSearchParams, queueMicrotask,
         setInterval: callback => { poll = callback; return 1; },
@@ -235,13 +325,13 @@ test('a thread reply deep link focuses the reply and polling updates text withou
     assert.deepEqual(urls, ['/discussion/api/threads/5?reply=12']);
     assert.equal(scrolledReply, '12');
     const replies = dialog.querySelector('[data-thread-replies]');
-    const files = replies.children[0].children[2];
+    const files = replies.children[0].querySelector('.message-thread-attachment-grid');
     poll();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(urls[1], '/discussion/api/threads/5?after=12&refresh=12');
-    assert.equal(replies.children[0].children[1].textContent, 'Updated reply');
+    assert.equal(replies.children[0].querySelector('.thread-message-content').firstElementChild.textContent, 'Updated reply');
     assert.equal(replies.children[0].getAttribute('aria-current'), 'true');
-    assert.equal(replies.children[0].children[2], files);
+    assert.equal(replies.children[0].querySelector('.message-thread-attachment-grid'), files);
     refreshed = [];
     poll();
     await new Promise(resolve => setImmediate(resolve));
@@ -255,29 +345,11 @@ test('a stale reply deep link retries only its mounted thread and respects cance
     const response = (status, data) => ({ status, ok: status === 200, json: async () => data });
 
     function bind(fetchResponse) {
-        const nodes = new Map();
         const urls = [];
         let reset;
-        const element = () => ({
-            dataset: {}, children: [],
-            addEventListener() {},
-            setAttribute() {},
-            append(...items) { this.children.push(...items); },
-            replaceChildren(...items) { this.children = items; },
-        });
-        const dialog = Object.assign(element(), {
-            showModal() { this.open = true; },
-            close() { this.open = false; },
-            querySelector(selector) {
-                if (!nodes.has(selector)) nodes.set(selector, element());
-                return nodes.get(selector);
-            },
-        });
-        const form = dialog.querySelector('[data-thread-form]');
-        form.elements = { content: element() };
-        form.querySelector = selector => selector === 'button[type="submit"]' ? element() : null;
+        const { dialog, ...fixture } = threadFixtureNodes();
         const context = createContext({
-            document: { getElementById: () => dialog, createElement: element, addEventListener() {} },
+            ...fixture,
             location: { search: '?thread=5&reply=12' },
             AbortController, URLSearchParams, queueMicrotask,
             setInterval: () => 1,
@@ -339,6 +411,7 @@ test('user search shows the appropriate localized direct message or friend actio
         appPath: (path) => `/discussion${path}`,
         uiText: (key) => labels[key],
         escapeHtml: (label) => label,
+        getCsrfToken: () => 'fixture-csrf',
     });
     runInContext(users, context);
 
@@ -351,6 +424,10 @@ test('user search shows the appropriate localized direct message or friend actio
     });
     assert.match(direct, /Message direct/);
     assert.match(direct, /href="\/discussion\/c\/0000-0000-0000-0008"/);
+    const newChat = context.renderSearchResultAction({ ...user, id: 7, friendship_status: 'accepted' });
+    assert.match(newChat, /method="post" action="\/discussion\/friends\/chat"/);
+    assert.match(newChat, /name="csrf_token" value="fixture-csrf"/);
+    assert.match(newChat, /name="user_id" value="7"/);
 });
 
 test('browser API feedback uses catalog labels for codes in both languages', async () => {

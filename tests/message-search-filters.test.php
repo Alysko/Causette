@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Causette\Localization\DisplayPreferences;
+use Causette\Messaging\SavedMessages;
 
 require_once __DIR__ . '/../public_html/app/core/DisplayPreferences.php';
 
@@ -11,9 +12,11 @@ define('CAUSETTE_PUBLIC_PATH', '');
 class Controller
 {
     public array $response;
+    public int $status;
     protected function json(mixed $data, int $status = 200): void
     {
         $this->response = $data;
+        $this->status = $status;
     }
 }
 final class Auth
@@ -138,6 +141,23 @@ function bookmark(int $messageId, bool $save, string $token = 'fixture-csrf'): a
     return $api->response;
 }
 
+function bookmarkReply(mixed $replyId, string $save, int $accountId = 1, array $extra = []): ApiController
+{
+    Auth::$accountId = $accountId;
+    $_POST = $extra + ['csrf_token' => 'fixture-csrf', 'thread_reply_id' => $replyId, 'saved' => $save];
+    $api = new ApiController();
+    $api->setSavedMessage();
+    return $api;
+}
+
+function expectReplyBookmark(mixed $id, string $save, int $status = 200, int $accountId = 1, array $extra = []): void
+{
+    $api = bookmarkReply($id, $save, $accountId, $extra);
+    if ($api->status !== $status || ($api->response['saved'] ?? null) !== ($status === 200 ? $save === '1' : null)) {
+        throw new RuntimeException("Reply bookmark expected HTTP $status, received HTTP {$api->status}.");
+    }
+}
+
 function expectSearch(string $input, array $expected, int $accountId = 1): void
 {
     $response = search($input, $accountId);
@@ -229,9 +249,83 @@ bookmark(12, true);
 expectSaved(1, [12, 11]);
 bookmark(12, false);
 expectSaved(1, [11]);
+
+bookmark(51, true);
+expectReplyBookmark('51', '1');
+expectReplyBookmark('51', '1');
+if (SavedMessages::ids(1) !== [11, 21, 31, 51] || SavedMessages::replyIds(1) !== [51] || SavedMessages::replyIds(2) !== []) {
+    throw new RuntimeException('Reply and message bookmarks must coexist with the same ID and stay account scoped.');
+}
+expectHits('"roadmap update" 100%', 1, [[51, null, null, 'bob'], [null, 11, 51, 'alice']], true);
+expectHits('', 1, [[51, null, null, 'bob'], [null, 11, 51, 'alice'], [11, null, null, 'bob']], true);
+expectHits('', 2, [], true);
+expectReplyBookmark('53', '1', 200, 2);
+expectHits('', 2, [[null, 21, 53, 'bob']], true);
+$privateReply = search('', 2, true)['messages'][0];
+if ($privateReply->chat_number_formatted !== '1000-0000-0000-0002') {
+    throw new RuntimeException('Saved reply results must link to the conversation containing the thread.');
+}
+expectReplyBookmark('53', '0', 200, 2);
+foreach (['53', '54', '55', '57', '999'] as $unavailableId) {
+    expectReplyBookmark($unavailableId, '1', 404);
+}
+expectReplyBookmark('51', '1', 404, 3);
+expectReplyBookmark('51', '0', 404, 3);
+expectReplyBookmark('51', '1', 400, 1, ['message_id' => '51']);
+expectReplyBookmark('-51', '1', 400);
+expectReplyBookmark(['51'], '1', 400);
+expectReplyBookmark('51', 'true', 400);
+try {
+    bookmarkReply('56', '1', 1, ['csrf_token' => 'invalid']);
+    throw new RuntimeException('Reply bookmark accepted without CSRF.');
+} catch (RuntimeException $error) {
+    if ($error->getMessage() !== 'Invalid CSRF') throw $error;
+}
+expectReplyBookmark('51', '0');
+expectHits('roadmap', 1, [[51, null, null, 'bob']], true);
+bookmark(51, false);
+
+bookmark(64, true);
+foreach (range(64, 75) as $id) {
+    expectReplyBookmark((string)$id, '1');
+}
+$firstSavedPage = search('Pagination fixture', 1, true);
+$lastSavedPage = search('Pagination fixture', 1, true, 50);
+if ($firstSavedPage['total'] !== 13 || $firstSavedPage['total_pages'] !== 2 || $lastSavedPage['page'] !== 2
+    || array_column($firstSavedPage['messages'], 'thread_reply_id') !== $replyIds
+    || array_map(static fn(object $hit): array => [$hit->message_id, $hit->thread_reply_id], $lastSavedPage['messages']) !== $lastIds) {
+    throw new RuntimeException('Saved messages and replies must share the same ordered pages.');
+}
+
+expectReplyBookmark('51', '1');
+Database::query("UPDATE thread_replies SET deleted_at = '2026-12-05 00:00:00' WHERE id = 51");
+expectHits('roadmap', 1, [], true);
+expectReplyBookmark('51', '0', 404);
+
+foreach (range(101, 200) as $id) {
+    Database::query('INSERT INTO messages (id, chat_id, user_id, content, created_at) VALUES (?, 1, 2, ?, ?)',
+        [$id, 'Capacity fixture', '2026-12-04 12:00:00']);
+}
+Setting::set('saved_messages_1', json_encode([...range(101, 199), -64], JSON_THROW_ON_ERROR));
+expectReplyBookmark('64', '1');
+expectReplyBookmark('65', '1', 409);
+$api = new ApiController();
+$_POST = ['csrf_token' => 'fixture-csrf', 'message_id' => '200', 'saved' => '1'];
+$api->setSavedMessage();
+if ($api->status !== 409) throw new RuntimeException('A saved reply must count towards the message bookmark limit.');
+Database::query("UPDATE thread_replies SET deleted_at = '2026-12-05 00:00:00' WHERE id = 64");
+expectReplyBookmark('65', '1');
+if (SavedMessages::ids(1) !== range(101, 199) || SavedMessages::replyIds(1) !== [65]) {
+    throw new RuntimeException('A deleted reply should free capacity when the combined list fills.');
+}
+Database::query('DELETE FROM messages WHERE id = 64');
+expectHits('Pagination fixture', 1, [], true);
+expectReplyBookmark('65', '1', 404);
+expectReplyBookmark('52', '1');
 Database::query('DELETE FROM chat_members WHERE chat_id = 1 AND user_id = 1');
-expectSaved(1, []);
+expectHits('', 1, [], true);
 expectHits('roadmap in:"Support team"', 1, []);
+expectReplyBookmark('52', '1', 404);
 bookmark(11, false);
 
 foreach ([[], '', 'a', 'on:2026-02-30', '-on:2026-11-27', 'from:', '"unclosed', str_repeat('a', 201)] as $invalid) {

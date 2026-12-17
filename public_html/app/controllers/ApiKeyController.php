@@ -110,15 +110,15 @@ class ApiKeyController extends Controller {
             $allowedChats = implode(',', $chatIds);
         }
 
-        if (ApiKey::activeCountForUser($userId) >= 25) {
+        $rawKey = ApiKey::generateKey();
+        try {
+            $keyId = ApiKey::createForSession(
+                $userId, (string)($_SESSION['auth_session_token'] ?? ''), $rawKey, $name, $type, $cleanedIps, $allowedChats, $expiresAt,
+            );
+        } catch (ApiKeyLimitReached) {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.maximum_of_25_active_api_keys_reached')], 400);
             return;
         }
-
-        $rawKey = ApiKey::generateKey();
-        $keyId = ApiKey::createForSession(
-            $userId, (string)($_SESSION['auth_session_token'] ?? ''), $rawKey, $name, $type, $cleanedIps, $allowedChats, $expiresAt,
-        );
         if ($keyId === null) {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.sign_in_again_to_create_an_api_key')], 401);
             return;

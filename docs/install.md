@@ -25,6 +25,8 @@ Use this procedure on a dedicated test site. The first release still requires br
 
 Keep the operator token and database password private. Use the setup form for the token and the hosting panel for the database password.
 
+Choose `utf8mb4_unicode_ci` as the default collation for a new database when the panel offers that choice. Causette declares `utf8mb4` explicitly when it creates its tables. A different database default leaves the existing tables and columns unchanged.
+
 ## Configure the public web server and HTTPS
 
 The package provides Apache 2.4 per-directory rules. It relies on the host for the virtual host, certificate, PHP handler and any CDN, reverse proxy or firewall. A host that ignores `.htaccess` must implement and verify equivalent routing and deny rules before use.

@@ -50,7 +50,7 @@ return [
     'poll_expired' => 'Sondage clos',
     'poll_expired_at' => 'Clos le {time}',
     'poll_expires_at' => 'Se termine le {time}',
-    'poll_group_only' => 'Seuls les membres du groupe peuvent créer des sondages',
+    'poll_group_only' => 'Seuls les membres de la conversation peuvent créer des sondages',
     'poll_meta' => '{expiry} · {votes} · par {creator}',
     'poll_option_empty' => 'Remplissez chaque choix ou retirez les champs inutilisés',
     'poll_option_label' => 'Choix {number}',

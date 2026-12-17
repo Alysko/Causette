@@ -8,6 +8,7 @@ use Causette\Installation\ReactionSchemaUpgrade;
 use Causette\Messaging\ComposerDrafts;
 use Causette\Messaging\SavedMessages;
 use Causette\Messaging\ThreadReplies;
+use Causette\Security\BrowserSession;
 
 if (getenv('CAUSETTE_RECOVERY_FIXTURE') !== '1' || !is_readable('/run/mysqld/mysqld.sock')) {
     throw new LogicException('Run with the dedicated database socket in an isolated container.');
@@ -50,6 +51,10 @@ requireReactionUpgrade(
 requireReactionUpgrade(
     in_array('chat_drafts', $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN), true),
     'Fresh installation must provision the composer draft table.',
+);
+requireReactionUpgrade(
+    $db->query("SHOW TABLES LIKE 'thread_read_states'")->fetchColumn() === 'thread_read_states',
+    'Fresh installation must provision the per-account thread read cursor table.',
 );
 $db->exec("INSERT INTO document_folders (id, owner_id, name) VALUES (19, 1, 'Existing folder')");
 requireReactionUpgrade(
@@ -190,6 +195,7 @@ foreach (['message' => '1F44D', 'post' => '2665'] as $kind => $oldCode) {
 echo "Expanded reaction catalog and interrupted upgrade passed.\n";
 
 $db->exec('DROP TABLE thread_reply_reactions');
+$db->exec('DROP TABLE thread_reply_pins');
 $db->exec('ALTER TABLE attachments DROP FOREIGN KEY fk_attachment_thread_reply, DROP COLUMN thread_reply_id');
 $db->exec('DROP TABLE IF EXISTS thread_followers');
 $db->exec('DROP TABLE IF EXISTS thread_replies');
@@ -354,6 +360,90 @@ requireReactionUpgrade(ReactionSchemaUpgrade::apply('1.0.10', '1.0.13')
     'Direct upgrades from before the folder release must provision the color without losing folders.');
 echo "Folder colors install, upgrade, resume, and preserve existing folders and document references.\n";
 
+$db->exec('DROP TABLE thread_read_states');
+$db->exec('CREATE TABLE thread_read_states (root_id INT PRIMARY KEY) ENGINE=InnoDB');
+try {
+    ReactionSchemaUpgrade::apply('1.0.13', '1.0.14');
+    throw new LogicException('A malformed thread read cursor table must prevent an update.');
+} catch (RuntimeException $error) {
+    requireReactionUpgrade(str_contains($error->getMessage(), 'thread read state'),
+        'The incompatible table must fail schema verification.');
+}
+requireReactionUpgrade(Setting::get('database_version') === '1.0.13', 'A refused thread upgrade must preserve its version marker.');
+$db->exec('DROP TABLE thread_read_states');
+
+$db->exec("INSERT INTO users (id, username, email, password, user_number)
+    VALUES (3, 'fixturereader', 'reader@example.test', 'disabled', '1234123412341235')");
+$db->exec('INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1), (1, 3)');
+$db->exec("INSERT INTO messages (chat_id, user_id, content) VALUES (1, 1, 'Thread root')");
+$readRoot = (int)$db->lastInsertId();
+$db->exec("INSERT INTO messages (chat_id, user_id, content) VALUES (1, 1, 'Other thread root')");
+$otherRoot = (int)$db->lastInsertId();
+$addReply = static function (int $rootId, int $userId) use ($db): int {
+    Database::query('INSERT INTO thread_replies (root_id, user_id, client_key, content) VALUES (?, ?, UUID(), ?)',
+        [$rootId, $userId, 'Fixture reply']);
+    return (int)$db->lastInsertId();
+};
+$existingReply = $addReply($readRoot, 2);
+$otherReply = $addReply($otherRoot, 2);
+ThreadReplies::follow($readRoot, 3, true);
+requireReactionUpgrade(ReactionSchemaUpgrade::apply('1.0.13', '1.0.14')
+    && Setting::get('database_version') === '1.0.14', 'An existing installation must upgrade to the thread read schema.');
+
+$summary = static function (int $userId) use ($readRoot, $otherRoot): array {
+    $messages = [(object)['id' => $readRoot], (object)['id' => $otherRoot]];
+    ThreadReplies::attachSummaries($messages, $userId);
+    return array_map(static fn(object $message): array => [$message->thread_replies, $message->thread_unread], $messages);
+};
+$markThreadRead = static function (int $userId, int $through) use ($db, $readRoot): void {
+    $db->beginTransaction();
+    try {
+        requireReactionUpgrade(ThreadReplies::root($readRoot, $userId, true) !== null, 'A member must be able to open the thread.');
+        ThreadReplies::markRead($readRoot, $userId, $through);
+        $db->commit();
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+    }
+};
+requireReactionUpgrade($summary(1) === [[1, true], [1, true]] && $summary(1) === [[1, true], [1, true]],
+    'Listing two existing threads must retain both unread indicators for their root author.');
+requireReactionUpgrade($summary(2) === [[1, false], [1, false]] && $summary(3) === [[1, false], [1, false]],
+    'Own replies and following alone must not count as unread participation.');
+$markThreadRead(1, $otherReply);
+$markThreadRead(1, $otherReply + 1000);
+requireReactionUpgrade($summary(1) === [[1, true], [1, true]], 'A cross-thread or unknown reply must leave the watermark unchanged.');
+$markThreadRead(1, $existingReply);
+requireReactionUpgrade($summary(1) === [[1, false], [1, true]], 'A valid read must clear only its own thread for that account.');
+
+$ownReply = $addReply($readRoot, 1);
+[$tables] = InstallDatabase::schema();
+$db->exec($tables['thread_reply_pins']);
+ThreadReplies::delete($existingReply);
+requireReactionUpgrade($summary(1) === [[1, false], [1, true]] && $summary(2) === [[1, true], [1, false]],
+    'A deleted reply must be excluded from counts while preserving its author’s participation.');
+$markThreadRead(2, $ownReply);
+requireReactionUpgrade($summary(2) === [[1, false], [1, false]], 'A previous replier must be able to clear unread replies.');
+$newReply = $addReply($readRoot, 2);
+requireReactionUpgrade($summary(1) === [[2, true], [1, true]], 'A reply from another member after the acknowledged cursor must be unread.');
+$markThreadRead(1, $ownReply);
+requireReactionUpgrade($summary(1) === [[2, true], [1, true]], 'Acknowledging an older cursor must preserve newer replies.');
+$markThreadRead(1, $newReply);
+$markThreadRead(1, $ownReply);
+Setting::set('database_version', '1.0.13');
+requireReactionUpgrade(ReactionSchemaUpgrade::apply('1.0.13', '1.0.14') && $summary(1) === [[2, false], [1, true]],
+    'A late acknowledgement and a migration retry must preserve the newer watermark.');
+$db->exec('DELETE FROM chat_members WHERE chat_id = 1 AND user_id = 2');
+requireReactionUpgrade($summary(2) === [[0, false], [0, false]], 'A removed member must receive no thread metadata.');
+$db->exec('INSERT INTO chat_members (chat_id, user_id) VALUES (1, 2)');
+Database::query('DELETE FROM messages WHERE id IN (?, ?)', [$readRoot, $otherRoot]);
+requireReactionUpgrade($db->query('SELECT COUNT(*) FROM thread_read_states')->fetchColumn() == 0,
+    'Permanently deleting a root message must remove all of its read cursors.');
+$db->exec('DELETE FROM users WHERE id = 3');
+$db->exec('DELETE FROM chat_members WHERE chat_id = 1 AND user_id = 1');
+echo "Thread read cursors migrate, preserve participation, isolate reads, and resume without losing cursors.\n";
+
 foreach (['core/Controller.php', 'models/ApiKey.php', 'models/Attachment.php', 'controllers/AdminUserController.php'] as $file) {
     require_once $app . $file;
 }
@@ -373,6 +463,16 @@ $adminAction = new class extends AdminUserController {
     public array $response = [];
     protected function json($data, $status = 200) { $this->response = [$status, $data]; }
 };
+$administratorSession = BrowserSession::newSession();
+Database::query(
+    "INSERT INTO user_sessions (user_id, session_token, ip_address, browser) VALUES (1, ?, '127.0.0.1', 'Fixture')",
+    [BrowserSession::sessionDigest($administratorSession)]
+);
+$_SESSION = [
+    'user_id' => 1,
+    'auth_session_token' => $administratorSession,
+    'password_authentication' => ['session_token' => $administratorSession, 'checked_at' => time()],
+];
 $db->exec("INSERT INTO users (id, username, email, password, user_number) VALUES
     (3, 'fixturepurge', 'purge@example.test', 'disabled', '1234123412341235'),
     (4, 'fixtureother', 'deleted-retained-2@prologue.local.invalid', 'disabled', '1234123412341236')");

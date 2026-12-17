@@ -82,7 +82,7 @@ class Message extends Model {
         }
 
         return preg_replace_callback(
-            '/(^|[^a-z0-9_])@([a-z][a-z0-9]{3,31})\b/i',
+            '~(?<![a-z0-9/])https?://[^\s<>"\x27]+(*SKIP)(*F)|(^|[^a-z0-9_])@([a-z][a-z0-9]{3,31})\b~i',
             function ($matches) use ($userNumberByUsername) {
                 $prefix = (string)($matches[1] ?? '');
                 $username = User::normalizeUsername($matches[2] ?? '');

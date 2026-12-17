@@ -36,6 +36,17 @@ final class Setting
     public static function getMany(array $keys): array { return array_intersect_key(self::$values, array_flip($keys)); }
 }
 
+final class Database
+{
+    public static bool $credentialsOperationStarted = false;
+
+    public static function query(string $query): never
+    {
+        self::$credentialsOperationStarted = true;
+        throw new RuntimeException('Unexpected credential operation in the settings validation fixture');
+    }
+}
+
 final class CapturingTestMailer extends PHPMailer
 {
     public array $messages = [];
@@ -124,6 +135,21 @@ foreach ([true, false] as $accepted) {
 
 if (!(new EmailTwoFAProvider())->isAvailable(3)) {
     throw new RuntimeException('Choosing the PHP transport must keep the email second factor enabled');
+}
+
+foreach ([['', 'fixture-smtp'], ['mail.example.test', ' ']] as [$host, $username]) {
+    $_SESSION = [];
+    $_POST = ['mail_transport' => 'smtp', 'mail_host' => $host, 'mail_user' => $username, 'mail_from' => 'sender@example.test'];
+    try {
+        (new FixtureTestMailController(new CapturingTestMailer(true)))->saveMailSettings();
+        throw new LogicException('Expected a redirect after validating SMTP settings');
+    } catch (TestMailRedirect $redirect) {
+        if ($redirect->getMessage() !== '/settings' || ($_SESSION['_flash'] ?? []) !== ['error' => 'mail_settings_invalid']
+            || Database::$credentialsOperationStarted
+        ) {
+            throw new LogicException('Incomplete SMTP settings must be rejected before attempting to save credentials');
+        }
+    }
 }
 
 echo "SMTP test email language, UTF-8 MIME and success feedback passed.\n";

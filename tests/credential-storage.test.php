@@ -139,7 +139,34 @@ if ($mode === 'api') {
     expectCredential(!ApiKey::findByKey($stored) && !isset(ApiKey::getById($id, 1)->api_key),
         'The stored digest cannot authenticate and must stay out of metadata reads.');
     expectCredential(ApiKey::getAllForUser(1)[0]->key_prefix === substr($raw, 0, 8), 'The safe display prefix must stay recognizable.');
-    echo "A new bot key works with digest-only storage\n";
+
+    $issueKey = static fn(): ?int => ApiKey::createForSession(
+        1, $session, ApiKey::generateKey(), 'Fixture capacity key', 'user', null, null, null,
+    );
+    $expiredDigest = CredentialDigest::api(ApiKey::generateKey());
+    Database::query(
+        "INSERT INTO api_keys (user_id, api_key, name, type, expires_at)
+         VALUES (1, ?, 'Fixture naturally expired key', 'user', UTC_TIMESTAMP() - INTERVAL 1 DAY)",
+        [$expiredDigest],
+    );
+    for ($index = 1; $index < 25; $index++) {
+        expectCredential(is_int($issueKey()), 'An authorized session may fill each of the 25 active key slots.');
+    }
+
+    try {
+        $issueKey();
+        throw new LogicException('Key issuance has to enforce capacity at the database write boundary.');
+    } catch (ApiKeyLimitReached) {
+        $active = Database::query(
+            "SELECT COUNT(*) FROM api_keys WHERE user_id = 1 AND status = 'active'
+             AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())",
+        )->fetchColumn();
+        expectCredential((int)$active === 25 && !$db->inTransaction(), 'A full account keeps 25 active keys and releases the transaction.');
+    }
+
+    ApiKey::expireKey($id, 1);
+    expectCredential(is_int($issueKey()), 'Revoking an active key makes its slot available again.');
+    echo "API key issuance preserves digests and applies active capacity\n";
     exit;
 }
 
@@ -200,8 +227,10 @@ expectCredential(!in_array($fresh['keys']['k1'], [$runtime['csrf_secret'], $runt
 rename($keyFile, $keyFile . '.fixture-initial');
 
 $oldSmtp = 'fixture-only-legacy-smtp-password';
+$oldCaptcha = 'fixture-only-legacy-captcha-secret';
 Setting::set(SecretSettings::SMTP, $oldSmtp);
 Setting::set(SecretSettings::VAPID, trim($pem));
+Setting::set(SecretSettings::CAPTCHA, $oldCaptcha);
 Setting::set('push_vapid_public_key', $public);
 expectProtectedFailure(static fn () => SecretSettings::read(SecretSettings::SMTP), 'A legacy plaintext credential cannot be read on the normal path.');
 expectCredential(!WebPushService::isConfigured(), 'Plaintext VAPID data cannot activate the push configuration.');
@@ -245,6 +274,7 @@ try {
     $db->exec('DROP TRIGGER fixture_interrupt');
 }
 expectCredential(Setting::get(SecretSettings::SMTP) === $oldSmtp && !ApiKey::findByKey($api)
+    && Setting::get(SecretSettings::CAPTCHA) === $oldCaptcha
     && Setting::get('credential_storage_upgrade') === null, 'An interrupted batch must roll back its journal and credential writes.');
 $generated = SetupConfiguration::read($keyFile);
 
@@ -253,6 +283,8 @@ expectCredential($first === ['apiKeys' => 200, 'resetLinks' => 1, 'complete' => 
 $second = CredentialUpgrade::run($keyFile);
 expectCredential($second === ['apiKeys' => 1, 'resetLinks' => 0, 'complete' => true], 'The next batch must resume and complete.');
 expectCredential(SetupConfiguration::read($keyFile) === $generated, 'A retry must keep the key file made before the interruption.');
+expectCredential(str_starts_with(Setting::get(SecretSettings::CAPTCHA), 'g1.k1.')
+    && SecretSettings::read(SecretSettings::CAPTCHA) === $oldCaptcha, 'The legacy CAPTCHA secret must be protected during conversion.');
 $recognized = ApiKey::findByKey($api);
 expectCredential((int)$recognized?->id === $legacyId && $recognized->allowed_ips === '192.0.2.1' && $recognized->allowed_chats === '17',
     'Existing bot credentials must still authenticate with their original scope.');
@@ -280,11 +312,14 @@ SetupConfiguration::write($keyFile, $rotated);
 expectCredential(SecretSettings::read(SecretSettings::SMTP) === $oldSmtp, 'The old key must remain usable during rotation.');
 CredentialUpgrade::run($keyFile);
 expectCredential(str_starts_with(Setting::get(SecretSettings::SMTP), 'g1.k2.')
-    && str_starts_with(Setting::get(SecretSettings::VAPID), 'g1.k2.'), 'Rotation must replace both stored ciphertexts.');
+    && str_starts_with(Setting::get(SecretSettings::VAPID), 'g1.k2.')
+    && str_starts_with(Setting::get(SecretSettings::CAPTCHA), 'g1.k2.'), 'Rotation must replace the stored ciphertexts.');
 unset($rotated['keys']['k1']);
 SetupConfiguration::write($keyFile, $rotated);
 expectCredential(SecretSettings::read(SecretSettings::SMTP) === $oldSmtp && SecretSettings::read(SecretSettings::VAPID) === trim($pem),
     'The live records must still decrypt after retiring the old key.');
+expectCredential(SecretSettings::read(SecretSettings::CAPTCHA) === $oldCaptcha,
+    'CAPTCHA must still decrypt after retiring the old key.');
 expectProtectedFailure(static fn () => IntegrationKeyring::read($keyFile)->open(SecretSettings::SMTP, $oldCipher),
     'The retired key must be required to read the pre-rotation record.');
 

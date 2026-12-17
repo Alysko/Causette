@@ -11,7 +11,7 @@ final class ContentSecurityPolicy
         return $nonce ??= base64_encode(random_bytes(24));
     }
 
-    public static function forPage(?string $captchaProvider): string
+    public static function forPage(?string $captchaProvider, bool $allowVideoPreviews = false): string
     {
         $nonceSource = "'nonce-" . self::nonce() . "'";
         $scripts = [$nonceSource];
@@ -26,6 +26,10 @@ final class ContentSecurityPolicy
             $scripts[] = 'https://www.gstatic.com/recaptcha/';
             $frames = ['https://www.google.com/recaptcha/', 'https://recaptcha.google.com/recaptcha/'];
             $connections[] = 'https://www.google.com/recaptcha/';
+        }
+        if ($allowVideoPreviews) {
+            $frames = array_values(array_diff($frames, ["'none'"]));
+            $frames[] = 'https://www.youtube-nocookie.com/embed/';
         }
 
         return implode('; ', [

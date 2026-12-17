@@ -14,7 +14,34 @@ const REQUIRED_PACKAGE_PATHS = [
     'storage/emojis/2615.svg', 'storage/emojis/LICENSE.txt', 'docs/dependencies.md',
     'storage/attachments/.gitkeep', 'storage/avatars/.gitkeep', 'storage/logs/.gitkeep',
 ];
-const REQUIRED_BUILD_GUARDS = ['docs/.htaccess', 'storage/.htaccess'];
+const REQUIRED_RUNTIME_PATHS = [
+    'docs/.htaccess', 'storage/.htaccess',
+    'public_html/app/config/private-runtime.php',
+    'public_html/app/controllers/CredentialUpgradeController.php',
+    'public_html/app/controllers/InstallController.php', 'public_html/app/controllers/UpdateController.php',
+    'public_html/app/core/AssetUrl.php', 'public_html/app/core/Auth.php', 'public_html/app/core/AuthBudget.php',
+    'public_html/app/core/BrowserSession.php', 'public_html/app/core/CallConversation.php',
+    'public_html/app/core/ContentSecurityPolicy.php',
+    'public_html/app/core/Controller.php', 'public_html/app/core/CredentialDigest.php',
+    'public_html/app/core/CredentialUpgrade.php', 'public_html/app/core/Database.php',
+    'public_html/app/core/DisplayPreferences.php',
+    'public_html/app/core/ErrorHandler.php', 'public_html/app/core/IntegrationKeyring.php',
+    'public_html/app/core/LegacySite.php', 'public_html/app/core/Locale.php', 'public_html/app/core/Model.php',
+    'public_html/app/core/ReactionCatalog.php', 'public_html/app/core/RequestOrigin.php', 'public_html/app/core/Router.php',
+    'public_html/app/core/SecretSettings.php', 'public_html/app/core/TimelineMessageFlags.php',
+    'public_html/app/install/InstallDatabase.php', 'public_html/app/install/PollTimelineUpgrade.php',
+    'public_html/app/install/PrologueImport.php', 'public_html/app/install/ReactionSchemaUpgrade.php',
+    'public_html/app/install/SetupConfiguration.php', 'public_html/app/install/SetupFailure.php',
+    'public_html/app/locales/languages.php', 'public_html/app/models/Setting.php', 'public_html/app/models/User.php',
+    'public_html/app/modules/2fa/totp/TOTP.php',
+    'public_html/app/modules/captcha/CaptchaManager.php', 'public_html/app/modules/captcha/CaptchaProviderInterface.php',
+    'public_html/app/modules/captcha/CaptchaSiteVerify.php',
+    'public_html/app/modules/captcha/cloudflare-turnstile/CloudflareTurnstileCaptchaProvider.php',
+    'public_html/app/modules/captcha/google-recaptcha-v2/GoogleRecaptchaV2CaptchaProvider.php',
+    'public_html/app/views/credential-upgrade.php', 'public_html/app/views/layouts/maintenance.php',
+    'public_html/app/views/partials/language-links.php', 'public_html/app/views/partials/typography.php',
+    'public_html/app/views/install.php', 'public_html/app/views/update-required.php', 'public_html/app/views/update.php',
+];
 
 function packagePathAllowed(string $path): bool
 {
@@ -30,6 +57,7 @@ function packagePathAllowed(string $path): bool
         . '|public_html/app/config/private-runtime\.php|public_html/app/install/schema-v1\.sql'
         . '|public_html/app/(?:controllers|core|install|models|modules|views|locales)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.php'
         . '|public_html/assets/(?:css|fonts|img|js|locales|sounds)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:css|js|mjs|svg|png|jpg|jpeg|webp|gif|ico|wav|mp3|json|woff2?)'
+        . '|public_html/assets/help/(?:user-guide(?:-fr)?\.html|user-guide\.css|(?:conversations|settings|documents)(?:-fr)?\.png)'
         . '|public_html/assets/css/(?:fontawesome|tailwind)-license\.txt'
         . '|public_html/assets/img/emoji-3d/(?:LICENSE|UPSTREAM-LICENSE|THIRD-PARTY-FLAGS)\.txt'
         . '|public_html/assets/webfonts/fa-(?:brands-400|regular-400|solid-900|v4compatibility)\.(?:woff2|ttf)'
@@ -73,6 +101,11 @@ function packageMetadata(ZipArchive $zip, array $entry): string
 
 function verifyPackage(string $path, ?string $expectedDigest = null): array
 {
+    return readPackage($path, $expectedDigest, [...REQUIRED_PACKAGE_PATHS, ...REQUIRED_RUNTIME_PATHS]);
+}
+
+function readPackage(string $path, ?string $expectedDigest, array $requiredPaths): array
+{
     if ($expectedDigest === null) {
         $checksum = is_file("$path.sha256") ? file_get_contents("$path.sha256") : false;
         $archiveName = preg_quote(basename($path), '~');
@@ -108,7 +141,7 @@ function verifyPackage(string $path, ?string $expectedDigest = null): array
             $names[$key] = true;
             $entries[$name] = $entry;
         }
-        foreach ([...REQUIRED_PACKAGE_PATHS, 'MANIFEST.json', 'SBOM.cdx.json'] as $required) {
+        foreach ([...$requiredPaths, 'MANIFEST.json', 'SBOM.cdx.json'] as $required) {
             if (!isset($entries[$required])) {
                 throw new RuntimeException("Required package file is missing: $required");
             }
@@ -176,7 +209,7 @@ function packageSbom(string $version, string $baseCommit): array
             'properties' => [['name' => 'causette:baseCommit', 'value' => $baseCommit]],
         ],
         'components' => [
-            $component('library', 'PHPMailer', 'LGPL-2.1-only', '7.0.2', 'pkg:composer/phpmailer/phpmailer@7.0.2'),
+            $component('library', 'PHPMailer', 'LGPL-2.1-only', '7.5.0', 'pkg:composer/phpmailer/phpmailer@7.5.0'),
             $component('library', 'PHP QR code generator', 'MIT'),
             $component('library', 'Tailwind CSS', 'MIT', '3.4.17', 'pkg:npm/tailwindcss@3.4.17'),
             $component('library', 'Font Awesome Free', 'MIT AND CC-BY-4.0 AND OFL-1.1', '6.7.2', 'pkg:npm/%40fortawesome/fontawesome-free@6.7.2'),
@@ -224,7 +257,8 @@ function buildPackage(string $root, string $output, ?DateTimeImmutable $date = n
         if (file_exists($output) || file_exists($checksum) || is_link($output) || is_link($checksum)) {
             throw new RuntimeException('Choose a new output path. An archive or checksum already exists there.');
         }
-        $previous = $previousPath === null ? null : verifyPackage($previousPath);
+        // A previous ZIP supplies timestamps and hashes only. Its file inventory can differ from this release.
+        $previous = $previousPath === null ? null : readPackage($previousPath, null, REQUIRED_PACKAGE_PATHS);
         $date ??= new DateTimeImmutable();
         $time = $date->getTimestamp() - ($date->getTimestamp() % 2);
         $baseCommit = trim(packageGit($root, 'rev-parse', 'HEAD'));
@@ -246,7 +280,7 @@ function buildPackage(string $root, string $output, ?DateTimeImmutable $date = n
             }
             $paths[$path] = $source;
         }
-        foreach ([...REQUIRED_PACKAGE_PATHS, ...REQUIRED_BUILD_GUARDS] as $required) {
+        foreach ([...REQUIRED_PACKAGE_PATHS, ...REQUIRED_RUNTIME_PATHS] as $required) {
             if (!isset($paths[$required])) {
                 throw new RuntimeException("Required package file is missing: $required");
             }

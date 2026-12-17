@@ -278,6 +278,7 @@ if ($dbVersion !== CAUSETTE_DATABASE_VERSION) {
         exit;
     }
 } else {
+    define('CAUSETTE_LINK_PREVIEWS_SCHEMA', version_compare($dbVersion, '1.0.17', '>='));
     ErrorHandler::setDebugMode(($runtimeSettings['error_display'] ?? null) === '1');
 }
 $router = new Router();
@@ -319,6 +320,8 @@ $router->get('/tree', 'TreeController@index');
 
 // Friends
 $router->post('/friends/request', 'FriendController@sendRequest');
+$router->post('/friends/scope', 'FriendController@saveScope');
+$router->post('/friends/chat', 'FriendController@openChat');
 $router->post('/friends/accept', 'FriendController@acceptRequest');
 $router->post('/friends/cancel', 'FriendController@cancelRequest');
 $router->post('/friends/unfriend', 'FriendController@unfriend');
@@ -356,6 +359,7 @@ $router->post('/api/messages', 'ChatController@sendMessage'); // also used by we
 $router->post('/api/messages/react', 'ChatController@reactMessage');
 $router->post('/api/messages/edit', 'ChatController@editMessage');
 $router->post('/api/messages/delete', 'ChatController@deleteMessage');
+$router->post('/api/messages/{message_id}/link-preview/remove', 'ChatController@removeLinkPreview');
 $router->post('/api/messages/pin', 'ApiController@pinMessage');
 $router->post('/api/messages/unpin', 'ApiController@unpinMessage');
 $router->post('/api/posts', 'PostController@create');
@@ -477,9 +481,12 @@ $router->group('/api', function($r) {
     $r->get('/messages/{chat_id}', 'ApiController@getMessages');
     $r->get('/threads/{message_id}', 'ChatController@getThread');
     $r->post('/threads/{message_id}', 'ChatController@replyToThread');
+    $r->post('/threads/{message_id}/pin', 'ChatController@setThreadPin');
+    $r->post('/threads/{message_id}/read', 'ChatController@markThreadRead');
     $r->post('/threads/{message_id}/follow', 'ChatController@setThreadFollow');
     $r->post('/threads/{message_id}/replies/{reply_id}/edit', 'ChatController@editThreadReply');
     $r->post('/threads/{message_id}/replies/{reply_id}/delete', 'ChatController@deleteThreadReply');
+    $r->post('/threads/{message_id}/replies/{reply_id}/link-preview/remove', 'ChatController@removeLinkPreview');
     $r->post('/threads/{message_id}/replies/{reply_id}/reaction', 'ChatController@setThreadReplyReaction');
     $r->get('/posts/search', 'ApiController@searchPosts');
     $r->get('/notifications', 'ApiController@getNotifications');

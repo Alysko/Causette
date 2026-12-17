@@ -10,6 +10,8 @@ use PDOException;
 use stdClass;
 use Throwable;
 
+require_once __DIR__ . '/CallConversation.php';
+
 final class CallSignals
 {
     public const MAX_PACKET_BYTES = 32768;
@@ -110,17 +112,24 @@ final class CallSignals
     public static function store(
         int $callId, int $sender, int $recipient, string $type, string $packet, stdClass $decoded
     ): ?string {
+        $known = CallConversation::activeCall($callId);
+        if ($known === null) {
+            return 'call_not_found';
+        }
+        $chatId = (int) $known->chat_id;
         $connection = Database::getInstance();
         $connection->beginTransaction();
         try {
+            if (!CallConversation::isLive(CallConversation::lock($chatId, nowait: true))) {
+                return 'call_not_found';
+            }
             $call = Database::query(
-                "SELECT chat_id FROM calls WHERE id = ? AND status = 'active' FOR UPDATE NOWAIT",
-                [$callId],
+                "SELECT id FROM calls WHERE id = ? AND chat_id = ? AND status = 'active' FOR UPDATE NOWAIT",
+                [$callId, $chatId],
             )->fetch();
             if (!$call) {
                 return 'call_not_found';
             }
-            $chatId = (int) $call->chat_id;
             if (!self::participant($callId, $chatId, $sender)) {
                 return 'access_denied';
             }

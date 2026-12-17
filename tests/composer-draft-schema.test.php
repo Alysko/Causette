@@ -29,7 +29,7 @@ $source->exec("ATTACH DATABASE ':memory:' AS information_schema;
     CREATE TABLE settings (`key` TEXT, `value` TEXT);
     INSERT INTO settings VALUES ('database_version', '1.0.1')");
 $catalogEntry = $source->prepare("INSERT INTO information_schema.TABLES VALUES ('fixture', ?, 'InnoDB', 'utf8mb4_unicode_ci')");
-foreach (array_diff(array_keys($tables), ['api_rate_limits', 'thread_replies', 'thread_followers', 'chat_drafts', 'documents', 'document_folders']) as $table) {
+foreach (array_diff(array_keys($tables), ['api_rate_limits', 'thread_replies', 'thread_followers', 'thread_reply_reactions', 'thread_read_states', 'thread_reply_pins', 'chat_drafts', 'documents', 'document_folders']) as $table) {
     $catalogEntry->execute([$table]);
 }
 $sourceValidation = new ReflectionMethod(PrologueImport::class, 'validateSource');

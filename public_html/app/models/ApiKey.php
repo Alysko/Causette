@@ -6,7 +6,12 @@ require_once __DIR__ . '/../core/CredentialDigest.php';
 use Causette\Security\BrowserSession;
 use Causette\Security\CredentialDigest;
 
+final class ApiKeyLimitReached extends RuntimeException
+{
+}
+
 class ApiKey extends Model {
+    private const MAX_ACTIVE_KEYS = 25;
 
     public static function generateKey(): string {
         return bin2hex(random_bytes(32));
@@ -56,11 +61,15 @@ class ApiKey extends Model {
         $connection = Database::getInstance();
         $connection->beginTransaction();
         try {
-            // Serialize key issuance with password changes and recovery on the account row.
+            // Serialize key requests and credential changes on the account row.
             $user = self::query('SELECT is_banned FROM users WHERE id = ? FOR UPDATE', [$userId])->fetch();
             if (!$user || User::isBanned($user) || !BrowserSession::lockActive($userId, $sessionToken)) {
                 $connection->rollBack();
                 return null;
+            }
+
+            if (self::activeCountForUser($userId) >= self::MAX_ACTIVE_KEYS) {
+                throw new ApiKeyLimitReached();
             }
 
             self::query(
@@ -133,9 +142,10 @@ class ApiKey extends Model {
         return in_array((string)$chatId, $allowed, true);
     }
 
-    public static function activeCountForUser(int $userId): int {
+    private static function activeCountForUser(int $userId): int {
         return (int)self::query(
-            "SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND status = 'active'",
+            "SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND status = 'active'
+             AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())",
             [$userId]
         )->fetchColumn();
     }

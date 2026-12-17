@@ -1,12 +1,15 @@
 <?php
+use Causette\Calls\CallConversation;
 use Causette\Calls\CallSignals;
 use Causette\Calls\CallTurnConfiguration;
 use Causette\Http\ChatResponse;
 use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
 use Causette\Messaging\MessageSearch;
+use Causette\Messaging\MessageLinkPreviews;
 use Causette\Messaging\SavedMessages;
 use Causette\Messaging\ThreadReplies;
+use Causette\Messaging\TimelineMessageFlags;
 use Causette\Security\ConversationRead;
 
 require_once __DIR__ . '/../core/CallSignals.php';
@@ -15,8 +18,10 @@ require_once __DIR__ . '/../core/ChatResponse.php';
 require_once __DIR__ . '/../core/ConversationRead.php';
 require_once __DIR__ . '/../core/DisplayPreferences.php';
 require_once __DIR__ . '/../core/MessageSearch.php';
+require_once __DIR__ . '/../core/MessageLinkPreviews.php';
 require_once __DIR__ . '/../core/SavedMessages.php';
 require_once __DIR__ . '/../core/ThreadReplies.php';
+require_once __DIR__ . '/../core/TimelineMessageFlags.php';
 
 class ApiController extends Controller {
     private const SIDEBAR_CUSTOM_MAX_CHATS = 8;
@@ -153,7 +158,7 @@ class ApiController extends Controller {
         Database::query("DELETE FROM settings WHERE `key` = ?", [$this->getPinnedMessageSettingKey($chatId)]);
     }
 
-    private function getPinnedMessageForChat(int $chatId) {
+    private function getPinnedMessageForChat(int $chatId, ?int $groupModeratorId = null) {
         if ($chatId <= 0) {
             return null;
         }
@@ -200,6 +205,9 @@ class ApiController extends Controller {
         $message->avatar_url = User::avatarUrl($message);
         $messages = [$message];
         Message::attachMentionMaps($messages);
+        if ($groupModeratorId !== null && $this->supportsPolls()) {
+            Chat::attachPollsToMessages($messages, $chatId, $groupModeratorId, true, true);
+        }
 
         return ChatResponse::pinned($message);
     }
@@ -422,8 +430,8 @@ class ApiController extends Controller {
         }
 
         $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1;
-        $savedIds = $savedOnly ? SavedMessages::ids($userId) : null;
-        $matched = $search->results($userId, $page, $this->supportsChatTitle(), $savedIds);
+        $bookmarks = $savedOnly ? SavedMessages::bookmarks($userId) : null;
+        $matched = $search->results($userId, $page, $this->supportsChatTitle(), $bookmarks);
         $results = $matched['rows'];
 
         foreach ($results as $r) {
@@ -460,13 +468,17 @@ class ApiController extends Controller {
     {
         Auth::requireAuth();
         Auth::csrfValidate();
-        $id = filter_var($_POST['message_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $isReply = array_key_exists('thread_reply_id', $_POST);
+        $id = filter_var($_POST[$isReply ? 'thread_reply_id' : 'message_id'] ?? null,
+            FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $saved = $_POST['saved'] ?? null;
-        if ($id === false || !in_array($saved, ['0', '1'], true)) {
+        if (($isReply && array_key_exists('message_id', $_POST)) || $id === false || !in_array($saved, ['0', '1'], true)) {
             $this->json(['error' => Locale::current()->text('ui.saved_messages_invalid')], 400);
             return;
         }
-        $result = SavedMessages::update((int)Auth::user()->id, $id, $saved === '1');
+        $userId = (int)Auth::user()->id;
+        $result = $isReply ? SavedMessages::updateReply($userId, $id, $saved === '1')
+            : SavedMessages::update($userId, $id, $saved === '1');
         if ($result !== 'updated') {
             $label = $result === 'full' ? 'ui.saved_messages_limit' : 'ui.saved_message_unavailable';
             $this->json(['error' => Locale::current()->text($label, ['limit' => SavedMessages::LIMIT])], $result === 'full' ? 409 : 404);
@@ -478,9 +490,12 @@ class ApiController extends Controller {
     public function searchUsers() {
         Auth::requireAuth();
         $currentUserId = Auth::user()->id;
-        $q = trim($_GET['q'] ?? '');
+        $suggestions = ($_GET['suggest'] ?? null) === '1';
+        $input = $_GET['q'] ?? '';
+        $q = is_string($input) ? trim($input) : '';
         if ($q === '') {
             $this->json(['users' => []]);
+            return;
         }
 
         if (!preg_match('/^[A-Za-z0-9-]+$/', $q)) {
@@ -488,10 +503,22 @@ class ApiController extends Controller {
                 'error' => \Causette\Localization\Locale::current()->text('response.use_only_letters_numbers_and_dashes'),
                 'users' => []
             ], 422);
+            return;
         }
 
-        $search = '%' . str_replace('-', '', $q) . '%';
-        $results = Database::query("SELECT id, username, user_number, avatar_filename, presence_status, last_active_at FROM users WHERE id != ? AND (username LIKE ? OR user_number LIKE ?) LIMIT 10", [$currentUserId, '%' . $q . '%', $search])->fetchAll();
+        $number = str_replace('-', '', $q);
+        if ($suggestions && $number === '') {
+            $this->json(['users' => []]);
+            return;
+        }
+        $sql = 'SELECT id, username, user_number, avatar_filename, presence_status, last_active_at '
+            . 'FROM users WHERE id != ? AND (username LIKE ? OR user_number LIKE ?)';
+        $parameters = [$currentUserId, '%' . $q . '%', '%' . $number . '%'];
+        if ($suggestions) {
+            $sql .= ' ORDER BY CASE WHEN username LIKE ? THEN 0 ELSE 1 END, username, id';
+            $parameters[] = $q . '%';
+        }
+        $results = Database::query($sql . ' LIMIT 10', $parameters)->fetchAll();
 
         foreach ($results as $r) {
             $r->formatted_user_number = User::formatUserNumber($r->user_number);
@@ -503,9 +530,10 @@ class ApiController extends Controller {
             $r->personal_chat_number = null;
 
             $friendship = Database::query(
-                "SELECT user_id, friend_id, status
+                "SELECT user_id, friend_id, status, auto_by_user, auto_by_friend
                  FROM friends
-                 WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)
+                 WHERE ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))
+                    AND NOT (status = 'rejected' AND auto_excluded = 1)
                  LIMIT 1",
                 [$currentUserId, $r->id, $r->id, $currentUserId]
             )->fetch();
@@ -515,7 +543,11 @@ class ApiController extends Controller {
                 $r->friendship_direction = ((int)$friendship->user_id === (int)$currentUserId) ? 'outgoing' : 'incoming';
 
                 if (($r->friendship_status ?? null) === 'accepted') {
-                    $chat = Chat::getOrCreatePersonalChat($currentUserId, $currentUserId, (int)$r->id);
+                    // Bulk friendships can be numerous. A direct message creates only the selected chat.
+                    $lookupOnly = $suggestions || (int)$friendship->auto_by_user === 1 || (int)$friendship->auto_by_friend === 1;
+                    $chat = $lookupOnly
+                        ? Chat::findPersonalChatBetween($currentUserId, (int)$r->id)
+                        : Chat::getOrCreatePersonalChat($currentUserId, $currentUserId, (int)$r->id);
                     if ($chat) {
                         $r->personal_chat_number = User::formatUserNumber($chat->chat_number);
                     }
@@ -566,18 +598,21 @@ class ApiController extends Controller {
                  " . ($supportsManualUnread ? 'cm.manually_unread,' : '0 AS manually_unread,') . "
                          (SELECT m.content FROM messages m WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
                          (SELECT m.created_at FROM messages m WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
+                         (SELECT MAX(r.created_at) FROM messages root JOIN thread_replies r ON r.root_id = root.id
+                          WHERE root.chat_id = c.id AND r.deleted_at IS NULL) AS last_thread_reply_at,
                          (SELECT m.user_id FROM messages m WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_user_id,
                          (SELECT m.bot_name FROM messages m WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_bot_name,
                          (SELECT u.username FROM messages m JOIN users u ON u.id = m.user_id WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_sender_username,
                          (SELECT u.email FROM messages m JOIN users u ON u.id = m.user_id WHERE m.chat_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_sender_email,";
 
         if ($supportsLastSeen) {
+            $unreadPollFilter = $this->supportsPolls() && Chat::supportsPollTimeline() ? ' AND mu.poll_backfilled = 0' : '';
             $query .= "
                          (SELECT COUNT(*)
                           FROM messages mu
                           WHERE mu.chat_id = c.id
                                                         AND mu.user_id != cm.user_id
-                            AND mu.id > COALESCE(cm.last_seen_message_id, 0)) AS unread_count,";
+                            AND mu.id > COALESCE(cm.last_seen_message_id, 0)$unreadPollFilter) AS unread_count,";
         } else {
             $query .= "
                          0 AS unread_count,";
@@ -623,9 +658,6 @@ class ApiController extends Controller {
                     AND c.deleted_at IS NULL";
         }
 
-        $query .= "
-                  ORDER BY COALESCE(last_message_at, c.created_at) DESC";
-
         $chats = Database::query(
             $query,
             [$userId, $userId, $userId, $userId, $userId]
@@ -633,6 +665,11 @@ class ApiController extends Controller {
 
         foreach ($chats as $chat) {
             $chat->type = Chat::normalizeType($chat->type ?? null);
+            $chat->last_activity_at = max(
+                (string)($chat->created_at ?? ''),
+                (string)($chat->last_message_at ?? ''),
+                (string)($chat->last_thread_reply_at ?? ''),
+            );
             $chat->last_message_sender_username = User::decorateDeletedRetainedUsername(
                 $chat->last_message_sender_username ?? '',
                 $chat->last_message_sender_email ?? null
@@ -685,6 +722,8 @@ class ApiController extends Controller {
             }
         }
 
+        usort($chats, static fn(object $a, object $b): int =>
+            strcmp($b->last_activity_at, $a->last_activity_at) ?: ((int)$b->id <=> (int)$a->id));
         $this->json(['chats' => ChatResponse::conversations($chats)]);
     }
 
@@ -753,13 +792,13 @@ class ApiController extends Controller {
 
         $chatRow = null;
         if ($this->supportsChatSoftDelete()) {
-            $chatRow = Database::query("SELECT id, type, non_member_visibility, deleted_at FROM chats WHERE id = ?", [$chatId])->fetch();
+            $chatRow = Database::query("SELECT id, type, non_member_visibility, created_by, deleted_at FROM chats WHERE id = ?", [$chatId])->fetch();
             if (!$chatRow || $this->chatIsSoftDeleted($chatRow)) {
                 $this->json(['error' => \Causette\Localization\Locale::current()->text('response.chat_not_found')], 404);
             }
         }
         if (!$chatRow) {
-            $chatRow = Database::query("SELECT id, type, non_member_visibility FROM chats WHERE id = ?", [$chatId])->fetch();
+            $chatRow = Database::query("SELECT id, type, non_member_visibility, created_by FROM chats WHERE id = ?", [$chatId])->fetch();
         }
 
         $allowed = Database::query("SELECT id FROM chat_members WHERE chat_id = ? AND user_id = ?", [$chatId, $userId])->fetch();
@@ -767,13 +806,17 @@ class ApiController extends Controller {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.access_denied')], 403);
         }
         $isPublicGroupViewer = !$allowed;
+        $isGroupChat = Chat::isGroupType($chatRow->type ?? null);
+        $hasPollTimeline = $isGroupChat && $this->supportsPolls() && Chat::supportsPollTimeline();
+        $pollBackfilledProjection = $hasPollTimeline ? 'm.poll_backfilled,' : '';
+        $previewProjection = MessageLinkPreviews::supported() ? 'm.link_preview_data,' : '';
 
         Attachment::cleanupExpiredForChat($chatId);
 
         try {
             $messages = Database::query(
                 "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at, m.edited_at,
-                        m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name,
+                        m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name, $pollBackfilledProjection $previewProjection
                         u.username, u.email AS user_email, u.user_number, u.avatar_filename, u.presence_status, u.last_active_at,
                         qu.username AS quoted_username, qu.user_number AS quoted_user_number, qm.bot_name AS quoted_bot_name
                  FROM messages m
@@ -792,7 +835,7 @@ class ApiController extends Controller {
 
             $messages = Database::query(
                 "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at,
-                        m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name,
+                        m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name, $pollBackfilledProjection $previewProjection
                         u.username, u.email AS user_email, u.user_number, u.presence_status, u.last_active_at,
                         qu.username AS quoted_username, qu.user_number AS quoted_user_number, qm.bot_name AS quoted_bot_name
                  FROM messages m
@@ -809,7 +852,13 @@ class ApiController extends Controller {
         // Query newest-first for windowing, then restore chronological order for rendering.
         $messages = array_reverse($messages);
 
-        $latestMessageId = !empty($messages) ? (int)($messages[count($messages) - 1]->id ?? 0) : 0;
+        $latestMessageId = 0;
+        foreach (array_reverse($messages) as $message) {
+            if (empty($message->poll_backfilled)) {
+                $latestMessageId = (int)$message->id;
+                break;
+            }
+        }
 
         foreach ($messages as $message) {
             if (!empty($message->bot_name)) {
@@ -824,11 +873,11 @@ class ApiController extends Controller {
         Message::attachQuoteMentionMaps($messages);
         Message::attachReactions($messages, (int)$userId);
         Attachment::attachSubmittedToMessages($messages);
+        MessageLinkPreviews::attach($messages);
         if ($allowed) {
-            ThreadReplies::attachCounts($messages);
+            ThreadReplies::attachSummaries($messages, (int)$userId);
         }
 
-        $isGroupChat = Chat::isGroupType($chatRow->type ?? null);
         $groupEditWindow = 'never';
         $groupDeleteWindow = 'never';
         if ($isGroupChat) {
@@ -836,22 +885,11 @@ class ApiController extends Controller {
             $groupDeleteWindow = (string)(Setting::get('group_delete_window_' . $chatId) ?? 'never');
         }
 
-        $quotedIds = Database::query(
-            "SELECT DISTINCT quoted_message_id FROM messages WHERE chat_id = ? AND quoted_message_id IS NOT NULL",
-            [$chatId]
-        )->fetchAll(PDO::FETCH_COLUMN);
-        $quotedIdSet = array_flip($quotedIds ?: []);
-        foreach ($messages as $msg) {
-            if (!($msg->is_system_event ?? false)) {
-                $msg->is_quoted = isset($quotedIdSet[(int)$msg->id]);
-                $msg->has_attachments = !empty($msg->attachments) && is_array($msg->attachments) && count($msg->attachments) > 0;
-            }
-        }
-
         if ($this->supportsSystemEvents()) {
+            $legacyPollFilter = $hasPollTimeline ? " AND event_type <> 'poll_created'" : '';
             $systemEvents = Database::query(
                 "SELECT id, chat_id, event_type, content, created_at, 1 AS is_system_event
-                 FROM chat_system_events WHERE chat_id = ? ORDER BY created_at DESC, id DESC LIMIT 200",
+                 FROM chat_system_events WHERE chat_id = ?$legacyPollFilter ORDER BY created_at DESC, id DESC LIMIT 200",
                 [$chatId]
             )->fetchAll();
 
@@ -872,6 +910,7 @@ class ApiController extends Controller {
             });
             $messages = array_values(array_slice($combined, -200));
         }
+        TimelineMessageFlags::attach($chatId, $messages);
 
         $typingUsers = [];
         if ($allowed) {
@@ -920,9 +959,14 @@ class ApiController extends Controller {
             $activePoll = Chat::getActivePollForChat($chatId, (int)$userId);
             $activePoll = $this->enrichActivePollPermissions($activePoll, $chatRow, $chatId, (int)$userId, $isCurrentUserAdmin);
         }
+        if ($hasPollTimeline) {
+            $canModerate = (bool)$allowed && ($isCurrentUserAdmin || $this->canPinGroupMessages($chatRow, $chatId, (int)$userId));
+            Chat::attachPollsToMessages($pinnedMessage ? [...$messages, $pinnedMessage] : $messages,
+                $chatId, (int)$userId, (bool)$allowed, $canModerate);
+        }
 
         $timeline = ChatResponse::messages($messages);
-        $revision = hash('sha256', json_encode($timeline, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+        $revision = ChatResponse::timelineRevision($timeline);
         $response = [
             'timeline_revision' => $revision,
             'typing_users' => $typingUsers,
@@ -984,7 +1028,8 @@ class ApiController extends Controller {
             }
         }
 
-        if (Chat::isGroupType($chat->type ?? null) && !$this->canPinGroupMessages($chat, $chatId, $userId)) {
+        $isGroupChat = Chat::isGroupType($chat->type ?? null);
+        if ($isGroupChat && !$this->canPinGroupMessages($chat, $chatId, $userId)) {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_group_owners_or_moderators_can_pin_messages')], 403);
         }
 
@@ -1002,7 +1047,7 @@ class ApiController extends Controller {
             $this->json([
                 'success' => false,
                 'requires_confirm' => true,
-                'pinned_message' => $this->getPinnedMessageForChat($chatId)
+                'pinned_message' => $this->getPinnedMessageForChat($chatId, $isGroupChat ? $userId : null)
             ], 409);
         }
 
@@ -1011,7 +1056,7 @@ class ApiController extends Controller {
         $this->json([
             'success' => true,
             'replaced' => $currentPinnedMessageId > 0 && $currentPinnedMessageId !== $messageId,
-            'pinned_message' => $this->getPinnedMessageForChat($chatId)
+            'pinned_message' => $this->getPinnedMessageForChat($chatId, $isGroupChat ? $userId : null)
         ]);
     }
 
@@ -1136,9 +1181,10 @@ class ApiController extends Controller {
                                              AND cp_self.user_id = ?
                                              AND cp_self.left_at IS NULL) AS current_user_joined
                          FROM calls c
+                         JOIN chats ch ON ch.id = c.chat_id
                          JOIN users u ON u.id = c.started_by
                          WHERE c.chat_id = ?
-                             AND c.status = 'active'
+                             AND c.status = 'active'" . CallConversation::liveFilter() . "
                          ORDER BY c.started_at DESC
                          LIMIT 1",
                         [Auth::user()->id, $chatId]
@@ -1149,6 +1195,7 @@ class ApiController extends Controller {
         public function getCurrentActiveCall() {
                 Auth::requireAuth();
                 $userId = (int)Auth::user()->id;
+                $live = CallConversation::liveFilter();
 
                 $call = Database::query(
                         "SELECT c.id,
@@ -1175,7 +1222,7 @@ class ApiController extends Controller {
                          FROM calls c
                          JOIN chats ch ON ch.id = c.chat_id
                          JOIN users u ON u.id = c.started_by
-                         WHERE c.status = 'active'
+                         WHERE c.status = 'active'$live
                              AND (
                                  LOWER(TRIM(ch.type)) != 'group'
                                  OR EXISTS (
@@ -1223,7 +1270,7 @@ class ApiController extends Controller {
                          FROM calls c
                          JOIN chats ch ON ch.id = c.chat_id
                          JOIN users u ON u.id = c.started_by
-                         WHERE c.status = 'active'
+                         WHERE c.status = 'active'$live
                              AND LOWER(TRIM(ch.type)) != 'group'
                              AND c.started_by != ?
                              AND (? <= 0 OR c.id != ?)
@@ -1260,7 +1307,7 @@ class ApiController extends Controller {
             return;
         }
 
-        $call = Database::query("SELECT id, chat_id FROM calls WHERE id = ? AND status = 'active'", [$callId])->fetch();
+        $call = CallConversation::activeCall($callId);
         if (!$call) {
             $this->json(['error' => $locale->text('calls.call_not_found')], 404);
             return;
@@ -1344,6 +1391,10 @@ class ApiController extends Controller {
         if (($_GET['refresh_ice'] ?? null) === '1') {
             header('Cache-Control: private, no-store');
             $response['turn'] = CallTurnConfiguration::issueFor($callId, $userId);
+        }
+        if (CallConversation::activeCall($callId) === null) {
+            $this->json(['error' => $locale->text('calls.call_not_found')], 404);
+            return;
         }
         $this->json($response);
     }

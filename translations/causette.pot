@@ -24,7 +24,7 @@ msgid "Bot API Documentation"
 msgstr ""
 
 msgctxt "api_help.intro"
-msgid "Use Bot API keys to send messages to group chats you own from external applications, scripts, or services. User keys will have more access but will come later."
+msgid "Use Bot API keys to send messages to conversations you own from external applications, scripts or services. User keys with broader access will come later."
 msgstr ""
 
 msgctxt "api_help.authentication"
@@ -75,7 +75,7 @@ msgstr ""
 
 #. Keep these placeholders unchanged: {formatted}, {digits}.
 msgctxt "api_help.chat_parameter"
-msgid "The 16-digit chat number of the target group chat. Dashes are optional (e.g. {formatted} or {digits})."
+msgid "The target conversation’s 16-digit number. Dashes are optional ({formatted} or {digits})."
 msgstr ""
 
 msgctxt "api_help.text_parameter"
@@ -124,11 +124,11 @@ msgid "Unauthorized — invalid or missing API key."
 msgstr ""
 
 msgctxt "api_help.forbidden"
-msgid "Forbidden — API key is expired, account is banned, IP not allowed, chat not authorized, or you no longer own the chat."
+msgid "Forbidden. Check the key’s expiry, account status, allowed IP addresses and access to the conversation."
 msgstr ""
 
 msgctxt "api_help.not_found"
-msgid "Not found — the specified chat does not exist or has been deleted."
+msgid "The requested conversation does not exist or has been deleted."
 msgstr ""
 
 msgctxt "api_help.rate_limited"
@@ -140,7 +140,7 @@ msgid "Notes"
 msgstr ""
 
 msgctxt "api_help.ownership"
-msgid "Bot keys can only send messages to group chats that you own. If chat ownership is transferred, the bot key will lose access to that chat."
+msgid "Bot keys can send messages to conversations you own. Transferring ownership removes the bot key’s access to that conversation."
 msgstr ""
 
 msgctxt "api_help.identity"
@@ -164,7 +164,7 @@ msgid "If your account is banned, all API keys are immediately expired."
 msgstr ""
 
 msgctxt "browser.search_open_direct_message"
-msgid "Direct message"
+msgid "Private message"
 msgstr ""
 
 msgctxt "browser.search_add_friend"
@@ -216,6 +216,10 @@ msgctxt "browser.thread_reply_count"
 msgid "Open thread ({count})"
 msgstr ""
 
+msgctxt "browser.thread_reply_count_unread"
+msgid "Open thread ({count}, unread replies)"
+msgstr ""
+
 msgctxt "browser.thread_loading"
 msgid "Loading thread…"
 msgstr ""
@@ -250,11 +254,11 @@ msgid "Page {page} of {total}"
 msgstr ""
 
 msgctxt "browser.search_group_chat"
-msgid "Group chat"
+msgid "Conversation"
 msgstr ""
 
 msgctxt "browser.search_private_chat"
-msgid "Private chat"
+msgid "Private message"
 msgstr ""
 
 #. Keep these placeholders unchanged: {name}.
@@ -290,11 +294,11 @@ msgid "Chat {number}"
 msgstr ""
 
 msgctxt "browser.sidebar_favorites_empty"
-msgid "No favorite conversations"
+msgid "No favorites yet"
 msgstr ""
 
 msgctxt "browser.sidebar_group"
-msgid "Group"
+msgid "Conversation"
 msgstr ""
 
 msgctxt "browser.sidebar_direct"
@@ -793,11 +797,11 @@ msgid "Drag to reorder"
 msgstr ""
 
 msgctxt "browser.group_owner_choose"
-msgid "Choose a new owner, then leave the group."
+msgid "Choose a new owner, then leave the conversation."
 msgstr ""
 
 msgctxt "browser.group_owner_none"
-msgid "You cannot leave this group because there are no other members to transfer ownership to."
+msgid "You are the only member. To leave this conversation, delete it."
 msgstr ""
 
 msgctxt "browser.group_owner_transfer_and_leave"
@@ -809,27 +813,27 @@ msgid "Select member"
 msgstr ""
 
 msgctxt "browser.chat_name_reset"
-msgid "Chat name reset to chat number"
+msgid "Conversation name reset to its number"
 msgstr ""
 
 msgctxt "browser.chat_renamed"
-msgid "Chat renamed"
+msgid "Conversation renamed"
 msgstr ""
 
 msgctxt "browser.use_group_number"
-msgid "Use Group Number"
+msgid "Use conversation number"
 msgstr ""
 
 msgctxt "browser.messaging_muted"
-msgid "You are muted in this group."
+msgid "You cannot send messages in this conversation."
 msgstr ""
 
 msgctxt "browser.messaging_join_required"
-msgid "Join this group to send messages."
+msgid "Join this conversation to send messages."
 msgstr ""
 
 msgctxt "browser.messaging_public_read_only"
-msgid "This is a public read-only view. Join the group to participate."
+msgid "This conversation is publicly readable. Join it to participate."
 msgstr ""
 
 msgctxt "browser.messaging_target_banned"
@@ -837,7 +841,7 @@ msgid "You can't send messages to a banned user."
 msgstr ""
 
 msgctxt "browser.messaging_friend_required"
-msgid "Messaging is disabled in this private chat until you add each other as friends again."
+msgid "Add each other as friends again to resume sending private messages."
 msgstr ""
 
 msgctxt "browser.cancel"
@@ -894,7 +898,7 @@ msgid "Adding..."
 msgstr ""
 
 msgctxt "browser.are_you_sure_you_want_to_leave_this"
-msgid "Are you sure you want to leave this group?"
+msgid "Are you sure you want to leave this conversation?"
 msgstr ""
 
 msgctxt "browser.attachment_upload_failed"
@@ -966,7 +970,7 @@ msgid "Chat unavailable"
 msgstr ""
 
 msgctxt "browser.choose_a_current_group_member_to_transfer_ownership"
-msgid "Choose a current group member to transfer ownership before leaving."
+msgid "Choose a member to take ownership of the conversation before you leave."
 msgstr ""
 
 msgctxt "browser.connecting_call"
@@ -998,7 +1002,7 @@ msgid "Could not switch microphone"
 msgstr ""
 
 msgctxt "browser.sidebar_favorites_limit"
-msgid "You can add up to {limit} conversations to favorites."
+msgid "You can add up to {limit} favorites."
 msgstr ""
 
 msgctxt "browser.delete_chat"
@@ -1006,7 +1010,7 @@ msgid "Delete chat"
 msgstr ""
 
 msgctxt "browser.delete_group"
-msgid "Delete Group"
+msgid "Delete conversation"
 msgstr ""
 
 msgctxt "browser.delete_permanently"
@@ -1050,11 +1054,11 @@ msgid "Use /random members or enter choices like /random red, blue."
 msgstr ""
 
 msgctxt "browser.random_members_group_only"
-msgid "You can only draw a member in a group conversation."
+msgid "You can draw a member from a conversation."
 msgstr ""
 
 msgctxt "browser.random_no_members"
-msgid "No group member is eligible for the draw."
+msgid "No one in the conversation is eligible for the draw."
 msgstr ""
 
 msgctxt "browser.message_sending"
@@ -1086,19 +1090,19 @@ msgid "Friend request sent"
 msgstr ""
 
 msgctxt "browser.group_link_copied"
-msgid "Group link copied"
+msgid "Conversation link copied"
 msgstr ""
 
 msgctxt "browser.group_number_copied"
-msgid "Group number copied"
+msgid "Conversation number copied"
 msgstr ""
 
 msgctxt "browser.group_owner_cannot_be_removed"
-msgid "Group owner cannot be removed"
+msgid "The conversation owner cannot be removed"
 msgstr ""
 
 msgctxt "browser.group_settings_saved"
-msgid "Group settings saved"
+msgid "Conversation settings saved"
 msgstr ""
 
 msgctxt "browser.incoming_call"
@@ -1142,7 +1146,7 @@ msgid "Just a moment ago"
 msgstr ""
 
 msgctxt "browser.leave_group"
-msgid "Leave Group"
+msgid "Leave conversation"
 msgstr ""
 
 msgctxt "browser.leaving"
@@ -1170,23 +1174,23 @@ msgid "No screen selected"
 msgstr ""
 
 msgctxt "browser.only_group_chats_can_add_or_remove_members"
-msgid "Only group chats can add or remove members"
+msgid "Only conversations support adding or removing members"
 msgstr ""
 
 msgctxt "browser.only_group_chats_can_be_deleted"
-msgid "Only group chats can be deleted"
+msgid "Only conversations can be deleted here"
 msgstr ""
 
 msgctxt "browser.only_group_chats_can_be_left"
-msgid "Only group chats can be left"
+msgid "You can leave a conversation"
 msgstr ""
 
 msgctxt "browser.only_group_chats_can_be_renamed"
-msgid "Only group chats can be renamed"
+msgid "You can rename a conversation"
 msgstr ""
 
 msgctxt "browser.only_group_chats_can_change_ownership"
-msgid "Only group chats can change ownership"
+msgid "You can transfer ownership of a conversation"
 msgstr ""
 
 msgctxt "browser.pause"
@@ -1206,7 +1210,7 @@ msgid "Please wait..."
 msgstr ""
 
 msgctxt "browser.poke_is_only_available_in_group_chats"
-msgid "Poke is only available in group chats"
+msgid "You can send call invitations in conversations"
 msgstr ""
 
 msgctxt "browser.post_content_is_required"
@@ -1338,7 +1342,7 @@ msgid "Unable to copy invite code"
 msgstr ""
 
 msgctxt "browser.unable_to_create_group_chat"
-msgid "Unable to create group chat"
+msgid "Unable to create the conversation"
 msgstr ""
 
 msgctxt "browser.unable_to_create_post"
@@ -1358,7 +1362,7 @@ msgid "Unable to delete attachment"
 msgstr ""
 
 msgctxt "browser.unable_to_delete_group"
-msgid "Unable to delete group"
+msgid "Unable to delete the conversation"
 msgstr ""
 
 msgctxt "browser.unable_to_delete_post"
@@ -1378,7 +1382,7 @@ msgid "Unable to deny request"
 msgstr ""
 
 msgctxt "browser.unable_to_leave_group"
-msgid "Unable to leave group"
+msgid "Unable to leave the conversation"
 msgstr ""
 
 msgctxt "browser.unable_to_mute_member"
@@ -1406,7 +1410,7 @@ msgid "Unable to remove reaction"
 msgstr ""
 
 msgctxt "browser.unable_to_rename_chat"
-msgid "Unable to rename chat"
+msgid "Unable to rename the conversation"
 msgstr ""
 
 msgctxt "browser.unable_to_request_access"
@@ -1478,15 +1482,15 @@ msgid "Use only letters, numbers, and dashes."
 msgstr ""
 
 msgctxt "browser.user_added_to_group"
-msgid "User added to group"
+msgid "Member added to the conversation"
 msgstr ""
 
 msgctxt "browser.user_removed_from_group"
-msgid "User removed from group"
+msgid "Member removed from the conversation"
 msgstr ""
 
 msgctxt "browser.you_already_own_this_group"
-msgid "You already own this group"
+msgid "You already own this conversation"
 msgstr ""
 
 msgctxt "browser.you_are_already_in_an_active_call"
@@ -1498,11 +1502,11 @@ msgid "You can't call a banned user"
 msgstr ""
 
 msgctxt "browser.you_cannot_leave_a_group_you_own_with"
-msgid "You cannot leave a group you own with no other members. Delete the group instead."
+msgid "You are the only member of this conversation. To leave, delete it."
 msgstr ""
 
 msgctxt "browser.you_now_own_this_group"
-msgid "You now own this group"
+msgid "You now own this conversation"
 msgstr ""
 
 msgctxt "browser.delete_attachment"
@@ -1575,7 +1579,7 @@ msgid "(edited)"
 msgstr ""
 
 msgctxt "browser.public_read_only"
-msgid "Public read-only view. Join the group to post messages and interact."
+msgid "Public read-only view. Join the conversation to post messages and interact."
 msgstr ""
 
 msgctxt "browser.delete_chat_confirm"
@@ -1621,7 +1625,7 @@ msgid "Reconnecting call"
 msgstr ""
 
 msgctxt "calls.leave_group_call"
-msgid "Leave group call"
+msgid "Leave call"
 msgstr ""
 
 msgctxt "calls.end_call"
@@ -1745,7 +1749,7 @@ msgid "Allow microphone access to start or join a call."
 msgstr ""
 
 msgctxt "calls.no_active_group_call"
-msgid "There is no active group call."
+msgid "There is no active call in this conversation."
 msgstr ""
 
 msgctxt "calls.no_cameras"
@@ -1770,7 +1774,7 @@ msgid "This user is already in the call."
 msgstr ""
 
 msgctxt "calls.peer_not_in_group"
-msgid "This user is not in the group."
+msgid "This user is not in the conversation."
 msgstr ""
 
 msgctxt "calls.peer_not_joined"
@@ -1783,7 +1787,7 @@ msgid "Call invitation sent to {name}."
 msgstr ""
 
 msgctxt "calls.pokes_require_group"
-msgid "Call invitations are only available in group conversations."
+msgid "Call invitations are available in conversations."
 msgstr ""
 
 msgctxt "calls.ringing_barking"
@@ -2023,7 +2027,7 @@ msgid "Expires {time}"
 msgstr ""
 
 msgctxt "chat.poll_group_only"
-msgid "Only group members can create polls"
+msgid "Only conversation members can create polls"
 msgstr ""
 
 #. Keep these placeholders unchanged: {expiry}, {votes}, {creator}.
@@ -2236,11 +2240,11 @@ msgid "Shared files"
 msgstr ""
 
 msgctxt "documents.groups"
-msgid "Groups"
+msgid "Conversations"
 msgstr ""
 
 msgctxt "documents.folders"
-msgid "Group folders"
+msgid "Conversation folders"
 msgstr ""
 
 msgctxt "documents.scope"
@@ -2316,11 +2320,11 @@ msgid "No shared files yet."
 msgstr ""
 
 msgctxt "documents.no_groups"
-msgid "Your groups have no attachments yet."
+msgid "Your conversations have no attachments yet."
 msgstr ""
 
 msgctxt "documents.no_group_files"
-msgid "This group has no attachments yet."
+msgid "This conversation has no attachments yet."
 msgstr ""
 
 msgctxt "documents.no_matches"
@@ -2608,7 +2612,7 @@ msgid "The download archive could not be created."
 msgstr ""
 
 msgctxt "documents.settings_intro"
-msgid "Make shared files and group attachment folders available to members."
+msgid "Give members access to shared files and attachments from their conversations."
 msgstr ""
 
 msgctxt "documents.settings_limits"
@@ -2984,6 +2988,10 @@ msgctxt "feedback.captcha_saved"
 msgid "Captcha settings saved."
 msgstr ""
 
+msgctxt "feedback.captcha_settings_invalid"
+msgid "Select a supported CAPTCHA provider and enter both keys when enabling it or changing its site key."
+msgstr ""
+
 msgctxt "feedback.announcement_saved"
 msgid "Announcement saved."
 msgstr ""
@@ -3126,32 +3134,32 @@ msgstr ""
 
 #. Keep these placeholders unchanged: {actor}.
 msgctxt "history.user_auto_joined"
-msgid "{actor} automatically joined the group"
+msgid "{actor} automatically joined the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}.
 msgctxt "history.group_created"
-msgid "{actor} created the group"
+msgid "{actor} created the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}, {member}.
 msgctxt "history.user_added"
-msgid "{actor} added {member} to group"
+msgid "{actor} added {member} to the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}, {member}.
 msgctxt "history.user_removed"
-msgid "{actor} removed {member} from group"
+msgid "{actor} removed {member} from the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}, {member}.
 msgctxt "history.ownership_transferred"
-msgid "{actor} transferred group ownership to {member}"
+msgid "{actor} transferred ownership of the conversation to {member}"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}.
 msgctxt "history.user_left"
-msgid "{actor} left the group"
+msgid "{actor} left the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {path}.
@@ -3161,12 +3169,12 @@ msgstr ""
 
 #. Keep these placeholders unchanged: {actor}.
 msgctxt "history.ownership_taken"
-msgid "{actor} took group ownership"
+msgid "{actor} took ownership of the conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}, {member}.
 msgctxt "history.ownership_taken_from"
-msgid "{actor} took group ownership from {member}"
+msgid "{actor} took ownership of the conversation from {member}"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}, {member}.
@@ -3201,7 +3209,7 @@ msgstr ""
 
 #. Keep these placeholders unchanged: {previous}, {current}.
 msgctxt "history.chat_renamed"
-msgid "Chat renamed from {previous} to {current}"
+msgid "Conversation renamed from {previous} to {current}"
 msgstr ""
 
 #. Keep these placeholders unchanged: {actor}.
@@ -3714,28 +3722,28 @@ msgid "New message from {username}"
 msgstr ""
 
 msgctxt "notifications.group_join_request_title"
-msgid "Group join request"
+msgid "Request to join a conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {username}.
 msgctxt "notifications.group_join_request_message"
-msgid "{username} requested to join this group"
+msgid "{username} requested to join this conversation"
 msgstr ""
 
 msgctxt "notifications.group_join_approved_title"
-msgid "Group request approved"
+msgid "Join request approved"
 msgstr ""
 
 msgctxt "notifications.group_join_approved_message"
-msgid "Your request to join this group was approved"
+msgid "Your request to join this conversation was approved"
 msgstr ""
 
 msgctxt "notifications.group_join_denied_title"
-msgid "Group request denied"
+msgid "Join request denied"
 msgstr ""
 
 msgctxt "notifications.group_join_denied_message"
-msgid "Your request to join this group was denied"
+msgid "Your request to join this conversation was denied"
 msgstr ""
 
 msgctxt "notifications.call_declined_title"
@@ -4090,7 +4098,7 @@ msgid "Balloon"
 msgstr ""
 
 msgctxt "response.group_user_limit"
-msgid "User limit reached. Please try again later."
+msgid "The conversation has reached its member limit. Please try again later."
 msgstr ""
 
 msgctxt "response.messaging_target_banned"
@@ -4106,7 +4114,7 @@ msgid "Attachment not found"
 msgstr ""
 
 msgctxt "response.bot_keys_require_at_least_one_chat"
-msgid "Bot keys require at least one chat"
+msgid "Bot keys require at least one conversation"
 msgstr ""
 
 msgctxt "response.cannot_delete_a_message_that_has_been_quoted"
@@ -4126,7 +4134,7 @@ msgid "Chat already deleted"
 msgstr ""
 
 msgctxt "response.chat_name_must_be_80_characters_or_fewer"
-msgid "Chat name must be 80 characters or fewer"
+msgid "A conversation name can have up to 80 characters"
 msgstr ""
 
 msgctxt "response.chat_not_found"
@@ -4134,11 +4142,11 @@ msgid "Chat not found"
 msgstr ""
 
 msgctxt "response.chat_rename_is_not_available_until_the_database_update_is_applied"
-msgid "Chat rename is not available until the database update is applied"
+msgid "Update the database to rename conversations"
 msgstr ""
 
 msgctxt "response.choose_a_current_group_member_to_transfer_ownership_before_leaving"
-msgid "Choose a current group member to transfer ownership before leaving."
+msgid "Choose a member to take ownership of the conversation before you leave."
 msgstr ""
 
 msgctxt "response.delete_window_has_expired"
@@ -4162,39 +4170,39 @@ msgid "Friendship not found"
 msgstr ""
 
 msgctxt "response.group_chat_not_found"
-msgid "Group chat not found"
+msgid "Conversation not found"
 msgstr ""
 
 msgctxt "response.group_delete_requires_database_update_for_chat_trash_support"
-msgid "Group delete requires database update for chat trash support"
+msgid "Update the database to move conversations to the trash"
 msgstr ""
 
 msgctxt "response.group_join_requests_require_a_database_update"
-msgid "Group join requests require a database update"
+msgid "Join requests require a database update"
 msgstr ""
 
 msgctxt "response.group_mute_requires_a_database_update"
-msgid "Group mute requires a database update"
+msgid "Update the database to manage who can send messages in a conversation"
 msgstr ""
 
 msgctxt "response.group_owner_already_has_elevated_permissions"
-msgid "Group owner already has elevated permissions"
+msgid "The conversation owner already has the required permissions"
 msgstr ""
 
 msgctxt "response.group_owner_cannot_be_muted"
-msgid "Group owner cannot be muted"
+msgid "The conversation owner cannot be muted"
 msgstr ""
 
 msgctxt "response.group_owner_cannot_be_removed"
-msgid "Group owner cannot be removed"
+msgid "The conversation owner cannot be removed"
 msgstr ""
 
 msgctxt "response.group_owner_role_cannot_be_changed"
-msgid "Group owner role cannot be changed"
+msgid "The conversation owner’s role cannot be changed"
 msgstr ""
 
 msgctxt "response.group_roles_require_a_database_update"
-msgid "Group roles require a database update"
+msgid "Conversation roles require a database update"
 msgstr ""
 
 #. Keep these placeholders unchanged: {address}.
@@ -4303,7 +4311,7 @@ msgid "Only accepted friends can be favorited"
 msgstr ""
 
 msgctxt "response.only_admins_can_take_group_ownership"
-msgid "Only admins can take group ownership"
+msgid "Only admins can take ownership of a conversation"
 msgstr ""
 
 msgctxt "response.only_friends_can_react_to_posts"
@@ -4311,75 +4319,75 @@ msgid "Only friends can react to posts"
 msgstr ""
 
 msgctxt "response.only_group_chats_can_be_deleted"
-msgid "Only group chats can be deleted"
+msgid "Only conversations can be deleted here"
 msgstr ""
 
 msgctxt "response.only_group_chats_can_be_left"
-msgid "Only group chats can be left"
+msgid "You can leave a conversation"
 msgstr ""
 
 msgctxt "response.only_group_chats_can_be_renamed"
-msgid "Only group chats can be renamed"
+msgid "You can rename a conversation"
 msgstr ""
 
 msgctxt "response.only_group_chats_can_change_ownership"
-msgid "Only group chats can change ownership"
+msgid "You can transfer ownership of a conversation"
 msgstr ""
 
 msgctxt "response.only_group_members_can_create_polls"
-msgid "Only group members can create polls"
+msgid "Only conversation members can create polls"
 msgstr ""
 
 msgctxt "response.only_group_members_can_vote"
-msgid "Only group members can vote"
+msgid "Only conversation members can vote"
 msgstr ""
 
 msgctxt "response.only_group_owner_can_demote_moderators"
-msgid "Only group owner can demote moderators"
+msgid "Only the conversation owner can remove the moderator role"
 msgstr ""
 
 msgctxt "response.only_group_owner_can_promote_moderators"
-msgid "Only group owner can promote moderators"
+msgid "Only the conversation owner can appoint moderators"
 msgstr ""
 
 msgctxt "response.only_group_owner_can_remove_a_moderator"
-msgid "Only group owner can remove a moderator"
+msgid "Only the conversation owner can remove a moderator"
 msgstr ""
 
 msgctxt "response.only_group_owner_can_unmute_a_moderator"
-msgid "Only group owner can unmute a moderator"
+msgid "Only the conversation owner can unmute a moderator"
 msgstr ""
 
 msgctxt "response.only_group_owner_or_admin_can_add_users"
-msgid "Only group owner or admin can add users"
+msgid "Only the conversation owner or an administrator can add members"
 msgstr ""
 
 msgctxt "response.only_group_owners_or_moderators_can_pin_messages"
-msgid "Only group owners or moderators can pin messages"
+msgid "Only the conversation owner or moderators can pin messages"
 msgstr ""
 
 msgctxt "response.only_group_owners_or_moderators_can_unpin_messages"
-msgid "Only group owners or moderators can unpin messages"
+msgid "Only the conversation owner or moderators can unpin messages"
 msgstr ""
 
 msgctxt "response.only_one_active_poll_is_allowed_per_group"
-msgid "Only one active poll is allowed per group"
+msgid "Only one poll can be active at a time in a conversation"
 msgstr ""
 
 msgctxt "response.only_the_creator_owner_moderator_or_admin_can_expire_this_poll"
-msgid "Only the creator, owner, moderator, or admin can expire this poll"
+msgid "Only the person who created the poll, the conversation owner, a moderator or an administrator can close it"
 msgstr ""
 
 msgctxt "response.only_the_group_owner_can_delete_this_group"
-msgid "Only the group owner can delete this group"
+msgid "Only the owner can delete this conversation"
 msgstr ""
 
 msgctxt "response.only_the_group_owner_can_rename_this_chat"
-msgid "Only the group owner can rename this chat"
+msgid "Only the owner can rename this conversation"
 msgstr ""
 
 msgctxt "response.personal_chats_cannot_add_or_remove_users"
-msgid "Personal chats cannot add or remove users"
+msgid "Private messages are between two people"
 msgstr ""
 
 msgctxt "response.poll_must_have_between_2_and_10_options"
@@ -4431,7 +4439,7 @@ msgid "Sign in again to create an API key"
 msgstr ""
 
 msgctxt "response.this_group_does_not_accept_join_requests"
-msgid "This group does not accept join requests"
+msgid "This conversation is invite only"
 msgstr ""
 
 msgctxt "response.this_poll_is_closed"
@@ -4467,7 +4475,7 @@ msgid "Use only letters, numbers, and dashes."
 msgstr ""
 
 msgctxt "response.user_is_not_in_this_group"
-msgid "User is not in this group"
+msgid "This user is not in the conversation"
 msgstr ""
 
 msgctxt "response.user_not_found"
@@ -4479,15 +4487,15 @@ msgid "Web push is not configured on this server"
 msgstr ""
 
 msgctxt "response.you_already_own_this_group"
-msgid "You already own this group"
+msgid "You already own this conversation"
 msgstr ""
 
 msgctxt "response.you_are_already_a_group_member"
-msgid "You are already a group member"
+msgid "You are already a member of this conversation"
 msgstr ""
 
 msgctxt "response.you_are_muted_in_this_group"
-msgid "You are muted in this group"
+msgid "You cannot send messages in this conversation"
 msgstr ""
 
 msgctxt "response.you_are_not_allowed_to_delete_this_post"
@@ -4495,15 +4503,15 @@ msgid "You are not allowed to delete this post"
 msgstr ""
 
 msgctxt "response.you_can_only_grant_bot_access_to_group_chats_you_own"
-msgid "You can only grant bot access to group chats you own"
+msgid "You can grant a bot access to conversations you own"
 msgstr ""
 
 msgctxt "response.you_can_only_message_friends_in_personal_chats"
-msgid "You can only message friends in personal chats"
+msgid "You can send private messages to your friends"
 msgstr ""
 
 msgctxt "response.you_cannot_leave_a_group_you_own_with_no_other_members_delete_the_group_instead"
-msgid "You cannot leave a group you own with no other members. Delete the group instead."
+msgid "You are the only member of this conversation. To leave, delete it."
 msgstr ""
 
 msgctxt "response.you_cannot_report_your_own_content"
@@ -4594,7 +4602,7 @@ msgid "Expires: {date}"
 msgstr ""
 
 msgctxt "ui.group_unnamed"
-msgid "Unnamed group"
+msgid "Unnamed conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {number}.
@@ -4853,7 +4861,7 @@ msgid "Actions"
 msgstr ""
 
 msgctxt "ui.sidebar_favorites_help"
-msgid "Right-click a conversation to add it to your favorites."
+msgid "Right-click a conversation or private message to add it to your favorites."
 msgstr ""
 
 msgctxt "ui.add_an_extra_layer_of_security"
@@ -4873,7 +4881,7 @@ msgid "Add user"
 msgstr ""
 
 msgctxt "ui.add_user_to_group"
-msgid "Add user to group"
+msgid "Add a member"
 msgstr ""
 
 msgctxt "ui.administration"
@@ -4905,7 +4913,7 @@ msgid "Allow users to generate invite codes"
 msgstr ""
 
 msgctxt "ui.allowed_group_chats"
-msgid "Allowed Group Chats"
+msgid "Allowed conversations"
 msgstr ""
 
 msgctxt "ui.an_administrator_needs_to_confirm_the"
@@ -4941,11 +4949,11 @@ msgid "Are you sure?"
 msgstr ""
 
 msgctxt "ui.are_you_sure_you_want_to"
-msgid "Are you sure you want to leave this group?"
+msgid "Are you sure you want to leave this conversation?"
 msgstr ""
 
 msgctxt "ui.are_you_sure_you_want_to_2"
-msgid "Are you sure you want to take ownership of this group?"
+msgid "Are you sure you want to take ownership of this conversation?"
 msgstr ""
 
 msgctxt "ui.are_you_sure_you_want_to_3"
@@ -4969,7 +4977,7 @@ msgid "Are you sure you want to expire"
 msgstr ""
 
 msgctxt "ui.are_you_sure_you_wish_to"
-msgid "Are you sure you wish to delete this group chat?"
+msgid "Are you sure you want to delete this conversation?"
 msgstr ""
 
 msgctxt "ui.attachment_preview"
@@ -4989,7 +4997,7 @@ msgid "Auto-combine system messages in chats"
 msgstr ""
 
 msgctxt "ui.auto_join_new_users_to_group"
-msgid "Auto-join new users to group chat"
+msgid "Conversation for new accounts"
 msgstr ""
 
 msgctxt "ui.automatic_update_checks_are_unavailable_until"
@@ -4997,7 +5005,7 @@ msgid "Automatic update checks are unavailable until Causette has a release feed
 msgstr ""
 
 msgctxt "ui.automatically_add_new_users_to_this"
-msgid "Automatically add new users to this group chat after registration."
+msgid "Automatically add new accounts to this conversation after registration."
 msgstr ""
 
 msgctxt "ui.avatar"
@@ -5112,6 +5120,10 @@ msgctxt "ui.captcha_verification_failed_please_try_again"
 msgid "Captcha verification failed. Please try again."
 msgstr ""
 
+msgctxt "ui.captcha_unavailable"
+msgid "CAPTCHA verification is unavailable. Try again later or contact the site administrator."
+msgstr ""
+
 msgctxt "ui.causette_credential_storage"
 msgid "Causette credential storage"
 msgstr ""
@@ -5145,11 +5157,11 @@ msgid "Chat"
 msgstr ""
 
 msgctxt "ui.chat_name"
-msgid "Chat name"
+msgid "Conversation name"
 msgstr ""
 
 msgctxt "ui.chats"
-msgid "Chats"
+msgid "Conversations"
 msgstr ""
 
 msgctxt "ui.check_your_internet_connection"
@@ -5281,7 +5293,7 @@ msgid "Show filenames only"
 msgstr ""
 
 msgctxt "ui.unread_grouping"
-msgid "Unread conversations in the sidebar"
+msgid "Unread items in the sidebar"
 msgstr ""
 
 msgctxt "ui.unread_grouping_inline"
@@ -5340,6 +5352,14 @@ msgstr ""
 #. Keep these placeholders unchanged: {count}.
 msgctxt "ui.thread_reply_count"
 msgid "Open thread ({count})"
+msgstr ""
+
+msgctxt "ui.thread_reply_count_unread"
+msgid "Open thread ({count}, unread replies)"
+msgstr ""
+
+msgctxt "ui.thread_read_states_upgrade"
+msgid "Grant CREATE and REFERENCES on the Causette database before applying this update. It adds unread markers to message threads."
 msgstr ""
 
 msgctxt "ui.thread_history"
@@ -5508,11 +5528,11 @@ msgid "The conversation could not be deleted. Try again in a moment."
 msgstr ""
 
 msgctxt "ui.copy_group_number"
-msgid "Copy group number"
+msgid "Copy conversation number"
 msgstr ""
 
 msgctxt "ui.copy_link_to_group"
-msgid "Copy link to group"
+msgid "Copy conversation link"
 msgstr ""
 
 msgctxt "ui.copy_to_clipboard"
@@ -5604,11 +5624,11 @@ msgid "Delete chat permanently"
 msgstr ""
 
 msgctxt "ui.delete_group"
-msgid "Delete Group"
+msgid "Delete conversation"
 msgstr ""
 
 msgctxt "ui.delete_group_2"
-msgid "Delete group"
+msgid "Delete conversation"
 msgstr ""
 
 msgctxt "ui.delete_invite_code"
@@ -5628,7 +5648,7 @@ msgid "Delete Permanently"
 msgstr ""
 
 msgctxt "ui.delete_personal_chat"
-msgid "Delete personal chat"
+msgid "Delete private messages"
 msgstr ""
 
 msgctxt "ui.delete_post"
@@ -5760,7 +5780,7 @@ msgid "End Current & Join"
 msgstr ""
 
 msgctxt "ui.enter_chat_name"
-msgid "Enter chat name"
+msgid "Enter a conversation name"
 msgstr ""
 
 msgctxt "ui.enter_the_6_digit_code"
@@ -5788,7 +5808,7 @@ msgid "Enter the code sent to"
 msgstr ""
 
 msgctxt "ui.enter_the_username_you_want_to"
-msgid "Enter the username you want to add to this group chat."
+msgid "Enter the username of the person you want to add to this conversation."
 msgstr ""
 
 msgctxt "ui.enter_username"
@@ -5905,23 +5925,23 @@ msgid "Green"
 msgstr ""
 
 msgctxt "ui.group"
-msgid "Group"
+msgid "Conversation"
 msgstr ""
 
 msgctxt "ui.group_owner"
-msgid "Group owner"
+msgid "Conversation owner"
 msgstr ""
 
 msgctxt "ui.group_settings"
-msgid "Group Settings"
+msgid "Conversation settings"
 msgstr ""
 
 msgctxt "ui.group_visibility_private"
-msgid "Private (members only)"
+msgid "Invite only"
 msgstr ""
 
 msgctxt "ui.groups"
-msgid "Groups"
+msgid "Conversations"
 msgstr ""
 
 msgctxt "ui.groups_consecutive_causette_system_events_with"
@@ -6045,11 +6065,11 @@ msgid "Leave blank to keep current password"
 msgstr ""
 
 msgctxt "ui.leave_group"
-msgid "Leave Group"
+msgid "Leave conversation"
 msgstr ""
 
 msgctxt "ui.leave_group_2"
-msgid "Leave group"
+msgid "Leave conversation"
 msgstr ""
 
 msgctxt "ui.loading_devices"
@@ -6105,7 +6125,7 @@ msgid "Welcome to Causette! Be sure to configure SMTP in Settings > Admin > Mail
 msgstr ""
 
 msgctxt "ui.manage_group_access_and_message_permissions"
-msgid "Manage group access and message permissions."
+msgid "Manage who can join the conversation and send messages."
 msgstr ""
 
 msgctxt "ui.mark_as_handled"
@@ -6230,7 +6250,11 @@ msgid "New email address"
 msgstr ""
 
 msgctxt "ui.new_group"
-msgid "New Group"
+msgid "New conversation"
+msgstr ""
+
+msgctxt "ui.new_pm"
+msgid "New PM"
 msgstr ""
 
 msgctxt "ui.new_password"
@@ -6410,12 +6434,12 @@ msgid "Pending Join Requests"
 msgstr ""
 
 msgctxt "ui.personal_chat"
-msgid "Personal Chat"
+msgid "Private message"
 msgstr ""
 
 #. Keep these placeholders unchanged: {number}.
 msgctxt "ui.personal_chat_number"
-msgid "Personal Chat {number}"
+msgid "Private message {number}"
 msgstr ""
 
 msgctxt "ui.please_refresh_the_page_to_continue"
@@ -6483,7 +6507,7 @@ msgid "Public"
 msgstr ""
 
 msgctxt "ui.public_read_only_view_join_the"
-msgid "Public read-only view. Join the group to post messages and interact."
+msgid "Public read-only view. Join the conversation to post messages and interact."
 msgstr ""
 
 msgctxt "ui.publish"
@@ -6543,7 +6567,7 @@ msgid "Registration failed. Check invite code and form values."
 msgstr ""
 
 msgctxt "ui.rename_chat"
-msgid "Rename Chat"
+msgid "Rename conversation"
 msgstr ""
 
 msgctxt "ui.replying_to"
@@ -6707,7 +6731,7 @@ msgid "Search"
 msgstr ""
 
 msgctxt "ui.search_across_all_your_personal_and"
-msgid "Search across all your personal and group chats."
+msgid "Search across your conversations and private messages."
 msgstr ""
 
 msgctxt "ui.message_search_syntax"
@@ -6779,11 +6803,11 @@ msgid "Select this if a key may have been exposed. Integrations will need new ke
 msgstr ""
 
 msgctxt "ui.select_which_group_chats_this_bot"
-msgid "Select which group chats this bot can send messages to. Only chats you own are shown."
+msgid "Choose where this bot can send messages from the conversations you own."
 msgstr ""
 
 msgctxt "ui.select_which_group_chats_this_bot_2"
-msgid "Select which group chats this bot can send messages to."
+msgid "Choose where this bot can send messages."
 msgstr ""
 
 msgctxt "ui.select_your_audio_and_video_devices"
@@ -6803,7 +6827,7 @@ msgid "Send a test email to your account address to verify the settings above ar
 msgstr ""
 
 msgctxt "ui.send_messages_to_specific_chats"
-msgid "Send messages to specific chats"
+msgid "Send messages to selected conversations"
 msgstr ""
 
 msgctxt "ui.send_request"
@@ -7015,7 +7039,7 @@ msgid "This applies to your current browser/device only."
 msgstr ""
 
 msgctxt "ui.this_group_is_requestable"
-msgid "This group is requestable."
+msgid "You can request to join this conversation."
 msgstr ""
 
 msgctxt "ui.this_key_will_only_be_shown"
@@ -7179,7 +7203,7 @@ msgid "Users can create and share invite codes from their settings."
 msgstr ""
 
 msgctxt "ui.users_in_group"
-msgid "Users in Group"
+msgid "Conversation members"
 msgstr ""
 
 msgctxt "ui.vapid_keys_are_used_to_send"
@@ -7243,7 +7267,7 @@ msgid "Webcam"
 msgstr ""
 
 msgctxt "ui.would_you_like_to_name_this"
-msgid "Would you like to name this chat?"
+msgid "What would you like to name this conversation?"
 msgstr ""
 
 msgctxt "ui.would_you_like_to_send_them"
@@ -7272,15 +7296,15 @@ msgid "Trust this browser for {days} days"
 msgstr ""
 
 msgctxt "ui.you_don_t_own_any_group"
-msgid "You don't own any group chats yet."
+msgid "You don’t own any conversations yet."
 msgstr ""
 
 msgctxt "ui.you_must_transfer_ownership_before_leaving"
-msgid "You must transfer ownership before leaving because you created this group."
+msgid "You created this conversation. Transfer ownership before leaving."
 msgstr ""
 
 msgctxt "ui.you_will_keep_your_existing_conversation"
-msgid "You will keep your existing conversation history, but you won’t be able to send messages in the private chat until you become friends again."
+msgid "You will keep the message history. Add each other as friends again to resume sending private messages."
 msgstr ""
 
 msgctxt "ui.your_account_uses_utc_0_your"
@@ -7300,7 +7324,7 @@ msgid "Your avatar will be removed and replaced with your initials."
 msgstr ""
 
 msgctxt "ui.your_most_recently_active_group"
-msgid "Your most recently active group"
+msgid "Your most recently active conversation"
 msgstr ""
 
 #. Keep these placeholders unchanged: {upload}, {post}.
@@ -7355,7 +7379,7 @@ msgid "This update requires ALTER permission for both reaction tables. Keep the 
 msgstr ""
 
 msgctxt "ui.group_notifications_upgrade_permissions"
-msgid "This update requires ALTER permission for the notifications table. It adds group request notifications and preserves existing notifications."
+msgid "This update requires ALTER permission on the notifications table. It adds notifications for requests to join conversations and preserves existing notifications."
 msgstr ""
 
 msgctxt "ui.api_limit_upgrade_permissions"
@@ -7492,4 +7516,284 @@ msgstr ""
 
 msgctxt "documents.folder_colors_upgrade"
 msgid "If you are upgrading an existing Documents library, grant ALTER on the document_folders table before updating. Existing folders keep the default color."
+msgstr ""
+
+msgctxt "tour.help"
+msgid "Help"
+msgstr ""
+
+msgctxt "tour.user_guide"
+msgid "User guide"
+msgstr ""
+
+msgctxt "tour.explore_causette"
+msgid "Explore Causette"
+msgstr ""
+
+msgctxt "tour.explore_documents"
+msgid "Explore Documents"
+msgstr ""
+
+msgctxt "tour.not_now"
+msgid "Not now"
+msgstr ""
+
+msgctxt "tour.exit"
+msgid "Exit tour"
+msgstr ""
+
+msgctxt "tour.back"
+msgid "Back"
+msgstr ""
+
+msgctxt "tour.next"
+msgid "Next"
+msgstr ""
+
+msgctxt "tour.finish"
+msgid "Finish"
+msgstr ""
+
+msgctxt "tour.progress"
+msgid "Step {step} of {total}"
+msgstr ""
+
+msgctxt "tour.conversations_title"
+msgid "Your sidebar"
+msgstr ""
+
+msgctxt "tour.conversations_body"
+msgid "Conversations appear first in the sidebar, followed by PM. Choose All to see both sections or Favorites to see your shortcuts. On a phone, tap Causette at the top to open the sidebar."
+msgstr ""
+
+msgctxt "tour.group_chats_title"
+msgid "Conversations"
+msgstr ""
+
+msgctxt "tour.group_chats_body"
+msgid "The Conversations section is for exchanges with several people. In a Family conversation, for example, everyone can discuss the same plans."
+msgstr ""
+
+msgctxt "tour.private_chats_title"
+msgid "Private messages (PM)"
+msgstr ""
+
+msgctxt "tour.private_chats_body"
+msgid "The PM section contains your one-to-one messages. Use it to send a message to one person, such as a question for Alex."
+msgstr ""
+
+msgctxt "tour.saved_messages_title"
+msgid "Saved messages"
+msgstr ""
+
+msgctxt "tour.saved_messages_body"
+msgid "Use the bookmark icon on a message to find it later under Saved messages in the sidebar. Only you can see your saved list."
+msgstr ""
+
+msgctxt "tour.followed_threads_title"
+msgid "Followed threads"
+msgstr ""
+
+msgctxt "tour.followed_threads_body"
+msgid "Open a message thread and select Follow. You can return to the thread and its replies from Followed threads in the sidebar."
+msgstr ""
+
+msgctxt "tour.friends_title"
+msgid "Your friends"
+msgstr ""
+
+msgctxt "tour.friends_body"
+msgid "Find your friends here. Open a friend’s card to start a conversation. Use Requests to see friend invitations."
+msgstr ""
+
+msgctxt "tour.posts_title"
+msgid "Posts"
+msgstr ""
+
+msgctxt "tour.posts_body"
+msgid "A post is a short announcement or update in the feed, separate from a conversation. Select New Post to share one, such as a reminder about an event. Site members can read it in the server feed."
+msgstr ""
+
+msgctxt "tour.message_search_title"
+msgid "Find a message"
+msgstr ""
+
+msgctxt "tour.message_search_body"
+msgid "Open Search in the sidebar and choose Messages to find a word or phrase."
+msgstr ""
+
+msgctxt "tour.notifications_title"
+msgid "Your notifications"
+msgstr ""
+
+msgctxt "tour.notifications_body"
+msgid "Open the bell to see recent activity. You can choose which alerts and sounds you receive in Settings."
+msgstr ""
+
+msgctxt "tour.settings_title"
+msgid "Find the tours again"
+msgstr ""
+
+msgctxt "tour.settings_body"
+msgid "Open Settings → Help to take this tour again, read the user guide or explore the other tours available on your site."
+msgstr ""
+
+msgctxt "tour.upload_title"
+msgid "Add files"
+msgstr ""
+
+msgctxt "tour.upload_body"
+msgid "Choose Add files to pick files from your device. Check the sharing options before uploading. You can set files to expire automatically."
+msgstr ""
+
+msgctxt "tour.file_lists_title"
+msgid "Choose a file list"
+msgstr ""
+
+msgctxt "tour.file_lists_body"
+msgid "Shared files shows files added here. Conversations lists attachments shared in the conversations you can access."
+msgstr ""
+
+msgctxt "tour.file_search_title"
+msgid "Find a file"
+msgstr ""
+
+msgctxt "tour.file_search_body"
+msgid "Enter part of a name or choose a file type, then select Filter. Use the download arrow next to a file to save a copy."
+msgstr ""
+
+msgctxt "tour.folders_title"
+msgid "Organize shared files"
+msgstr ""
+
+msgctxt "tour.folders_body"
+msgid "Use New folder to organize shared files. When you select files in the list, you can download them together or move and delete them if you have permission."
+msgstr ""
+
+msgctxt "tour.explore_calls"
+msgid "Explore audio and video calls"
+msgstr ""
+
+msgctxt "tour.calls_preview"
+msgid "Example"
+msgstr ""
+
+msgctxt "tour.call_start_title"
+msgid "Start a call"
+msgstr ""
+
+msgctxt "tour.call_start_body"
+msgid "In a conversation or private message, select the phone icon at the top. The call starts with audio. Allow microphone access if your browser asks."
+msgstr ""
+
+msgctxt "tour.call_answer_title"
+msgid "Answer or join a call"
+msgstr ""
+
+msgctxt "tour.call_answer_body"
+msgid "Select Accept or Decline when someone calls. If a call is already in progress, select Join Call in the bar above the conversation."
+msgstr ""
+
+msgctxt "tour.call_media_title"
+msgid "Microphone and camera"
+msgstr ""
+
+msgctxt "tour.call_media_body"
+msgid "In the call window, use the microphone to mute or unmute yourself and the camera to turn video on or off. Allow camera access if prompted."
+msgstr ""
+
+msgctxt "tour.call_screen_title"
+msgid "Share your screen"
+msgstr ""
+
+msgctxt "tour.call_screen_body"
+msgid "On a computer, select Share. Choose a quality if asked, then choose the screen, window or tab to share in your browser. Select Share again to stop sharing."
+msgstr ""
+
+msgctxt "tour.call_adjust_title"
+msgid "Adjust an ongoing call"
+msgstr ""
+
+msgctxt "tour.call_adjust_body"
+msgid "Use the gear in the call window to choose your microphone, adjust volume and select a camera when video is on. Use the red phone button to leave the call."
+msgstr ""
+
+msgctxt "tour.call_defaults_title"
+msgid "Set your default video quality"
+msgstr ""
+
+msgctxt "tour.call_defaults_body"
+msgid "Open Settings → Call video quality to set separate defaults for your camera and screen sharing. For screen sharing, you can have Causette ask each time."
+msgstr ""
+
+msgctxt "ui.friendship_scope_title"
+msgid "Automatic friendships"
+msgstr ""
+
+msgctxt "ui.friendship_scope_off"
+msgid "Off"
+msgstr ""
+
+msgctxt "ui.friendship_scope_current"
+msgid "Current members"
+msgstr ""
+
+msgctxt "ui.friendship_scope_future"
+msgid "Current and future members"
+msgstr ""
+
+msgctxt "ui.friendship_scope_removals"
+msgid "Either member can remove an automatic friendship. This setting respects those removals."
+msgstr ""
+
+msgctxt "ui.friendship_scope_turn_off"
+msgid "Turning this off removes only friendships created solely by your setting. Friendships added manually stay in place."
+msgstr ""
+
+msgctxt "feedback.friendship_scope_saved"
+msgid "Automatic friendship setting saved."
+msgstr ""
+
+msgctxt "feedback.friendship_scope_invalid"
+msgid "Choose a valid automatic friendship option."
+msgstr ""
+
+msgctxt "ui.update_failed_reference"
+msgid "The database update was interrupted. Check the private PHP log for reference {reference} before retrying."
+msgstr ""
+
+msgctxt "ui.friendship_scope_upgrade"
+msgid "This update adds the automatic friendship settings and relationship state."
+msgstr ""
+
+msgctxt "ui.thread_parity_upgrade"
+msgid "This update adds thread reply quotes and pins and places existing polls in the timeline."
+msgstr ""
+
+msgctxt "ui.link_previews_upgrade"
+msgid "This update adds link previews to new messages and thread replies."
+msgstr ""
+
+msgctxt "ui.remove_link_preview"
+msgid "Remove link preview"
+msgstr ""
+
+msgctxt "ui.play_youtube_video"
+msgid "Play YouTube video"
+msgstr ""
+
+msgctxt "browser.remove_link_preview"
+msgid "Remove link preview"
+msgstr ""
+
+msgctxt "browser.link_preview_remove_failed"
+msgid "Could not remove the link preview."
+msgstr ""
+
+msgctxt "browser.play_youtube_video"
+msgid "Play YouTube video"
+msgstr ""
+
+msgctxt "browser.close_video_player"
+msgid "Close video player"
 msgstr ""

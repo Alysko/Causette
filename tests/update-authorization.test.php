@@ -12,6 +12,11 @@ const APP_URL = 'https://update.example.test';
 const FORM_TOKEN = 'fixture-form-token';
 const SESSION_TOKEN = 'fixture-session-token';
 
+function base_path(string $path): string
+{
+    return '/community' . $path;
+}
+
 $versionMetadata = require __DIR__ . '/../public_html/version.php';
 define('APP_VERSION', $versionMetadata['app_version']);
 define('CAUSETTE_DATABASE_VERSION', $versionMetadata['database_version']);
@@ -52,6 +57,7 @@ final class Setting
     public static bool $allowVersionRead;
     public static bool $allowAdvance;
     public static bool $advanceResult;
+    public static bool $failAdvance = false;
     public static int $attempts;
 
     public static function get(string $key): ?string
@@ -69,6 +75,11 @@ final class Setting
             throw new LogicException('Unexpected write from the update page');
         }
         self::$attempts++;
+        if (self::$failAdvance) {
+            $failure = new PDOException('fixture-only diagnostic text');
+            $failure->errorInfo = ['42000', 1142, 'fixture-only diagnostic text'];
+            throw $failure;
+        }
         return self::$advanceResult;
     }
 }
@@ -93,6 +104,26 @@ final class FixtureUpdateController extends UpdateController
     {
         if (!$this->allowForm || $view !== 'update' || ($data['csrf'] ?? null) !== FORM_TOKEN) {
             throw new LogicException('Unexpected update form');
+        }
+        if (Setting::$failAdvance) {
+            $reference = $data['failureReference'] ?? '';
+            if (!preg_match('/\A[0-9a-f]{12}\z/', $reference) || http_response_code() !== 503
+                || empty($data['friendshipScopeUpgrade']) || empty($data['threadParityUpgrade'])) {
+                throw new LogicException('A failed update must display the retry form and an incident reference.');
+            }
+            ob_start();
+            try {
+                extract($data);
+                require __DIR__ . '/../public_html/app/views/update.php';
+                $html = ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+            if (!str_contains($html, "reference $reference") || !str_contains($html, 'action="/community/update"')
+                || !str_contains($html, 'name="backup_confirmed"') || str_contains($html, 'fixture-only diagnostic text')) {
+                throw new LogicException('The rendered page must offer the protected retry and display only the incident reference.');
+            }
+            throw new StopRequest($reference, 503);
         }
         if ($data['appVersion'] !== APP_VERSION || !$data['openMojiUpgrade'] || !$data['groupNotificationsUpgrade']
             || !$data['apiLimitsUpgrade'] || !$data['threadsUpgrade'] || !$data['draftsUpgrade'] || !$data['documentsUpgrade']) {
@@ -137,6 +168,7 @@ $cases += [
     'the release number is not a supported database marker' => ['showUpdate', 'admin', true, true, APP_VERSION, FORM_TOKEN, true, 409],
     'an administrator can apply the supported update' => ['runUpdate', 'admin', true, true, '1.0.1', FORM_TOKEN, true, 302, -5, SESSION_TOKEN, '1', true],
     'a concurrent change cannot be overwritten' => ['runUpdate', 'admin', true, true, '1.0.1', FORM_TOKEN, true, 409, -5, SESSION_TOKEN, '1', false],
+    'a failed 1.0.13 update keeps the protected retry form available' => ['runUpdate', 'admin', true, true, '1.0.13', FORM_TOKEN, true, 503, -5, SESSION_TOKEN, '1', false],
 ];
 ob_start();
 foreach ($cases as $name => $case) {
@@ -161,14 +193,32 @@ foreach ($cases as $name => $case) {
     Setting::$allowAdvance = isset($case[11]);
     Setting::$advanceResult = $case[11] ?? false;
     Setting::$attempts = 0;
+    Setting::$failAdvance = $status === 503;
+    http_response_code(200);
+    $previousLog = ini_get('error_log');
+    $failureLog = Setting::$failAdvance ? tempnam(sys_get_temp_dir(), 'causette-update-') : null;
+    if ($failureLog !== null) {
+        ini_set('error_log', $failureLog);
+    }
 
     try {
         try {
-            (new FixtureUpdateController($status === 200))->$action();
+            (new FixtureUpdateController($status === 200 || $status === 503))->$action();
             throw new LogicException('The fixture did not observe a response');
         } catch (StopRequest $response) {
             if ($response->getCode() !== $status) {
                 throw new LogicException('Expected ' . $status . ', received ' . $response->getCode());
+            }
+            if ($failureLog !== null) {
+                $entry = file_get_contents($failureLog);
+                if (!preg_match('/\A[0-9a-f]{12}\z/', $response->getMessage())
+                    || !str_contains($entry, $response->getMessage())
+                    || !str_contains($entry, '1.0.13')
+                    || !str_contains($entry, '42000')
+                    || !str_contains($entry, '1142')
+                    || str_contains($entry, 'fixture-only diagnostic text')) {
+                    throw new LogicException('The retry page and private log must share a reference and keep raw database errors private.');
+                }
             }
         }
         if (Setting::$attempts !== (int)Setting::$allowAdvance) {
@@ -178,6 +228,11 @@ foreach ($cases as $name => $case) {
     } catch (Throwable $failure) {
         $failures++;
         fwrite(STDERR, $name . ': ' . $failure->getMessage() . "\n");
+    } finally {
+        if ($failureLog !== null) {
+            ini_set('error_log', $previousLog);
+            unlink($failureLog);
+        }
     }
 }
 
