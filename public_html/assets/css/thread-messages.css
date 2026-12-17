@@ -158,14 +158,15 @@ a.thread-message-author:hover { text-decoration: underline; }
 .message-quote {
     box-sizing: border-box;
     inline-size: fit-content;
-    max-inline-size: min(100%, 56ch);
+    max-inline-size: min(94%, 56ch);
     min-inline-size: 0;
     margin-block: .375rem .5rem;
     margin-inline: 0;
-    padding-inline-start: .625rem;
-    border-inline-start: 2px solid rgb(var(--color-zinc-500) / .65);
+    padding: .2rem .625rem;
+    border-inline-start: 3px solid rgb(var(--color-zinc-500) / .65);
+    background: rgb(var(--color-zinc-400) / .08);
     color: rgb(var(--color-zinc-400));
-    font-size: .8125rem;
+    font-size: .9375rem;
     line-height: 1.4;
 }
 
@@ -173,7 +174,7 @@ a.thread-message-author:hover { text-decoration: underline; }
     display: block;
     overflow: hidden;
     color: rgb(var(--color-zinc-300));
-    font-size: .75rem;
+    font-size: .875rem;
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;

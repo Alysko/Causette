@@ -45,15 +45,17 @@ async function assertInsetQuote(quote) {
             endBorder: style.borderInlineEndWidth,
             radius: style.borderRadius,
             background: style.backgroundColor,
+            fontSize: parseFloat(style.fontSize),
             width: element.getBoundingClientRect().width,
             available: element.parentElement.getBoundingClientRect().width,
         };
     });
-    assert.ok(appearance.inset > 0, 'The quote has a visible leading rule.');
+    assert.ok(appearance.inset >= 3, 'The quote has a distinct leading rule.');
+    assert.ok(appearance.fontSize >= 15, 'The excerpt stays close to the size of the conversation text.');
     assert.equal(appearance.endBorder, '0px', 'The quote has no surrounding frame.');
     assert.equal(appearance.radius, '0px');
-    assert.equal(appearance.background, 'rgba(0, 0, 0, 0)');
-    assert.ok(appearance.width < appearance.available, 'A short quote fits its content.');
+    assert.notEqual(appearance.background, 'rgba(0, 0, 0, 0)', 'The quote has a subtle background.');
+    assert.ok(appearance.width < appearance.available, 'The background ends before the edge of the message.');
 }
 
 async function open(page, html, { threadResponse, readReply } = {}) {
@@ -228,10 +230,15 @@ async function run() {
                 await page.waitForFunction(() => document.querySelector('[data-message-id="91"]').style.backgroundColor !== '');
                 const main = page.locator('[data-message-id="93"] > div').nth(1);
                 await main.evaluate(element => element.prepend(document.createRange().createContextualFragment(
-                    renderQuotedMessageBlock({ quoted_content: 'A new quote', quoted_username: 'fixture', quoted_message_id: 91 })
+                    renderQuotedMessageBlock({ quoted_content: 'A new quote', quoted_username: 'fixture', quoted_message_id: 92 })
                 )));
-                await assertInsetQuote(main.getByText('A new quote', { exact: true }).locator('..'));
-                await main.getByText('A new quote', { exact: true }).locator('..').evaluate(element => element.remove());
+                const refreshedQuote = main.locator('[data-quoted-message-id="92"]');
+                await assertInsetQuote(refreshedQuote);
+                await refreshedQuote.locator('.message-quote-excerpt').evaluate(excerpt => {
+                    excerpt.textContent = 'A longer quoted message stays narrower than its container. '.repeat(12);
+                });
+                await assertInsetQuote(refreshedQuote);
+                await refreshedQuote.evaluate(element => element.remove());
 
                 const original = page.locator('[data-message-id="91"]');
                 if (language === 'en') await original.hover();
