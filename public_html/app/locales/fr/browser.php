@@ -369,6 +369,7 @@ return [
     'remove_link_preview' => 'Retirer l’aperçu du lien',
     'link_preview_remove_failed' => 'Impossible de retirer l’aperçu du lien.',
     'play_youtube_video' => 'Lire la vidéo YouTube',
+    'youtube_video_title' => 'Vidéo YouTube',
     'close_video_player' => 'Fermer le lecteur vidéo',
     'open_video_on_youtube' => 'Ouvrir sur YouTube',
 ];

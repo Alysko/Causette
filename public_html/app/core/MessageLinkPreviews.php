@@ -28,12 +28,21 @@ final class MessageLinkPreviews
             || !is_string($preview['description'] ?? null) || $preview['url'] !== LinkPreview::target((string)$row->content)) {
             return null;
         }
+        $youtube = is_string($preview['youtube'] ?? null) && preg_match('/\A[A-Za-z0-9_-]{11}\z/', $preview['youtube'])
+            ? $preview['youtube'] : null;
+        $title = $preview['title'];
+        $description = $preview['description'];
+        if ($youtube !== null && in_array(strtolower(trim($title)), [
+            'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'before you continue to youtube',
+        ], true)) {
+            $title = $description = '';
+        }
         return [
             'url' => $preview['url'],
-            'title' => $preview['title'],
-            'description' => $preview['description'],
+            'title' => $title,
+            'description' => $description,
             'image' => is_string($preview['image'] ?? null) ? $preview['image'] : null,
-            'youtube' => is_string($preview['youtube'] ?? null) ? $preview['youtube'] : null,
+            'youtube' => $youtube,
         ];
     }
 
@@ -59,10 +68,15 @@ final class MessageLinkPreviews
         $parameters = [$id, $authorId, $content];
         try {
             $row = Database::query("SELECT content, link_preview_data FROM $table $where", $parameters)->fetch();
-            if (!$row || $row->link_preview_data === '' || self::show($row) !== null) {
+            if (!$row || $row->link_preview_data === '') {
                 return;
             }
-            if ($row->link_preview_data !== null) {
+            $current = self::show($row);
+            $refreshVideo = $current !== null && $current['youtube'] !== null && $current['title'] === '';
+            if ($current !== null && !$refreshVideo) {
+                return;
+            }
+            if ($current === null && $row->link_preview_data !== null) {
                 Database::query("UPDATE $table SET link_preview_data = NULL $where AND BINARY link_preview_data = ?",
                     [...$parameters, $row->link_preview_data]);
             }
@@ -71,10 +85,16 @@ final class MessageLinkPreviews
                 return;
             }
             $preview = LinkPreview::generate($url);
-            if ($preview !== null) {
+            if ($preview !== null && (!$refreshVideo || $preview['title'] !== '')) {
                 // Publication, later edits and removal can each finish while the fetch is in progress.
-                Database::query("UPDATE $table SET link_preview_data = ? $where AND link_preview_data IS NULL",
-                    [json_encode($preview, JSON_THROW_ON_ERROR), ...$parameters]);
+                $encoded = json_encode($preview, JSON_THROW_ON_ERROR);
+                if ($refreshVideo) {
+                    Database::query("UPDATE $table SET link_preview_data = ? $where AND BINARY link_preview_data = ?",
+                        [$encoded, ...$parameters, $row->link_preview_data]);
+                } else {
+                    Database::query("UPDATE $table SET link_preview_data = ? $where AND link_preview_data IS NULL",
+                        [$encoded, ...$parameters]);
+                }
             }
         } catch (Throwable) {
             // External content is optional once the message has been stored.

@@ -36,13 +36,18 @@ final class LinkPreview
     public static function generate(string $url, ?Closure $fetch = null): ?array
     {
         $deadline = hrtime(true) + 2_500_000_000;
-        $fetch ??= static fn(string $target, bool $image): ?array => PreviewHttp::fetch($target, $image, $deadline);
+        $fetch ??= static fn(string $target, string $kind): ?array => PreviewHttp::fetch($target, $kind, $deadline);
         $youtube = self::youtubeId($url);
-        $page = $fetch($url, false);
-        [$title, $description, $imageUrl] = $page === null ? ['', '', null] : self::metadata($page['body'], $page['url']);
+        if ($youtube !== null) {
+            [$title, $imageUrl] = self::youtubeMetadata($youtube, $fetch);
+            $description = '';
+        } else {
+            $page = $fetch($url, 'html');
+            [$title, $description, $imageUrl] = $page === null ? ['', '', null] : self::metadata($page['body'], $page['url']);
+        }
         $image = null;
         if ($imageUrl !== null && function_exists('imagecreatefromstring')) {
-            $response = $fetch($imageUrl, true);
+            $response = $fetch($imageUrl, 'image');
             $image = $response === null ? null : self::thumbnail($response['body']);
         }
         if ($title === '' && $description === '' && $image === null && $youtube === null) {
@@ -50,11 +55,21 @@ final class LinkPreview
         }
         return [
             'url' => $url,
-            'title' => $title !== '' ? $title : (string)parse_url($url, PHP_URL_HOST),
+            'title' => $title === '' && $youtube === null ? (string)parse_url($url, PHP_URL_HOST) : $title,
             'description' => $description,
             'image' => $image,
             'youtube' => $youtube,
         ];
+    }
+
+    private static function youtubeMetadata(string $id, Closure $fetch): array
+    {
+        $watch = 'https://www.youtube.com/watch?v=' . $id;
+        $response = $fetch('https://www.youtube.com/oembed?url=' . rawurlencode($watch) . '&format=json', 'json');
+        $metadata = json_decode($response['body'] ?? '', true, 16);
+        $title = is_string($metadata['title'] ?? null) ? self::text($metadata['title'], 160) : '';
+        $thumbnail = is_string($metadata['thumbnail_url'] ?? null) ? PreviewHttp::url($metadata['thumbnail_url']) : null;
+        return [$title, $thumbnail !== null && str_starts_with($thumbnail, 'https://i.ytimg.com/') ? $thumbnail : null];
     }
 
     private static function metadata(string $html, string $url): array
@@ -130,9 +145,10 @@ final class LinkPreview
         $parts = parse_url($url);
         $path = $parts['path'] ?? '';
         $id = null;
-        if ($parts['host'] === 'youtu.be') {
+        $host = $parts['host'] ?? '';
+        if ($host === 'youtu.be') {
             $id = substr($path, 1);
-        } elseif (in_array($parts['host'], ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+        } elseif (in_array($host, ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
             if ($path === '/watch' && preg_match('/(?:^|&)v=([^&]+)/', $parts['query'] ?? '', $match)) {
                 $id = $match[1];
             } elseif (preg_match('~\A/(?:shorts|live|embed)/([^/]+)\z~', $path, $match)) {

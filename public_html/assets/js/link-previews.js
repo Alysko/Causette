@@ -64,9 +64,10 @@ function createLinkPreview(preview, messageId, replyId = null, canRemove = false
     details.className = 'message-link-preview-details';
     const host = document.createElement('span');
     host.className = 'message-link-preview-host';
-    host.textContent = url.hostname;
+    const isVideo = typeof preview.youtube === 'string' && /^[A-Za-z0-9_-]{11}$/.test(preview.youtube);
+    host.textContent = isVideo ? 'YouTube' : url.hostname;
     const title = document.createElement('strong');
-    title.textContent = preview.title || url.hostname;
+    title.textContent = preview.title || (isVideo ? uiText('youtube_video_title') : url.hostname);
     details.append(host, title);
     if (preview.description) {
         const description = document.createElement('span');
@@ -77,7 +78,7 @@ function createLinkPreview(preview, messageId, replyId = null, canRemove = false
     anchor.append(details);
     card.append(anchor);
 
-    if (typeof preview.youtube === 'string' && /^[A-Za-z0-9_-]{11}$/.test(preview.youtube)) {
+    if (isVideo) {
         const play = document.createElement('button');
         play.type = 'button';
         play.className = 'message-link-preview-play';

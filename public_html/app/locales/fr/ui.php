@@ -727,4 +727,5 @@ return [
     'link_previews_upgrade' => 'Cette mise à jour ajoute les aperçus de liens aux nouveaux messages et aux réponses dans les fils de discussion.',
     'remove_link_preview' => 'Retirer l’aperçu du lien',
     'play_youtube_video' => 'Lire la vidéo YouTube',
+    'youtube_video_title' => 'Vidéo YouTube',
 ];

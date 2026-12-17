@@ -97,12 +97,18 @@ final class PreviewHttp
             && ($prefix !== 0x2001 || ord($packed[2]) >= 2);
     }
 
-    public static function fetch(string $url, bool $image, int $deadline): ?array
+    public static function fetch(string $url, string $kind, int $deadline): ?array
     {
         if (!function_exists('curl_init') || !function_exists('dns_get_record')) {
             return null;
         }
-        for ($hop = 0; $hop <= 2 && hrtime(true) < $deadline; $hop++) {
+        [$acceptable, $limit] = match ($kind) {
+            'html' => [['text/html', 'application/xhtml+xml'], 384_000],
+            'image' => [['image/jpeg', 'image/png', 'image/webp'], 1_500_000],
+            'json' => [['application/json'], 16_384],
+        };
+        $redirects = $kind === 'json' ? 0 : 2;
+        for ($hop = 0; $hop <= $redirects && hrtime(true) < $deadline; $hop++) {
             $url = self::url($url);
             if ($url === null) {
                 return null;
@@ -114,15 +120,14 @@ final class PreviewHttp
             if ($address === null || $milliseconds < 1) {
                 return null;
             }
-            $response = self::request($url, $host, $scheme, $address, $milliseconds, $image);
+            $response = self::request($url, $host, $scheme, $address, $milliseconds, $limit, $kind === 'html');
             if ($response === null) {
                 return null;
             }
             if ($response['status'] === 200) {
-                $acceptable = $image ? ['image/jpeg', 'image/png', 'image/webp'] : ['text/html', 'application/xhtml+xml'];
                 return in_array($response['mediaType'], $acceptable, true) ? ['url' => $url, 'body' => $response['body']] : null;
             }
-            if (!in_array($response['status'], [301, 302, 303, 307, 308], true)) {
+            if ($hop === $redirects || !in_array($response['status'], [301, 302, 303, 307, 308], true)) {
                 return null;
             }
             $next = self::relative($url, $response['location']);
@@ -134,7 +139,15 @@ final class PreviewHttp
         return null;
     }
 
-    private static function request(string $url, string $host, string $scheme, string $address, int $milliseconds, bool $image): ?array
+    private static function request(
+        string $url,
+        string $host,
+        string $scheme,
+        string $address,
+        int $milliseconds,
+        int $limit,
+        bool $allowTruncation
+    ): ?array
     {
         $handle = curl_init($url);
         if ($handle === false) {
@@ -144,7 +157,6 @@ final class PreviewHttp
         $port = $scheme === 'https' ? 443 : 80;
         $body = $location = '';
         $remainingHeaders = 16384;
-        $limit = $image ? 1_500_000 : 384_000;
         $truncated = false;
         $options = [
             CURLOPT_RESOLVE => ["{$host}:{$port}:{$pinned}"],
@@ -191,7 +203,7 @@ final class PreviewHttp
             return null;
         }
         $complete = curl_exec($handle) !== false;
-        if (!$complete && (!$truncated || $image)) {
+        if (!$complete && (!$truncated || !$allowTruncation)) {
             return null;
         }
         return [

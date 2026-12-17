@@ -7782,6 +7782,10 @@ msgctxt "ui.play_youtube_video"
 msgid "Play YouTube video"
 msgstr ""
 
+msgctxt "ui.youtube_video_title"
+msgid "YouTube video"
+msgstr ""
+
 msgctxt "browser.remove_link_preview"
 msgid "Remove link preview"
 msgstr ""
@@ -7792,6 +7796,10 @@ msgstr ""
 
 msgctxt "browser.play_youtube_video"
 msgid "Play YouTube video"
+msgstr ""
+
+msgctxt "browser.youtube_video_title"
+msgid "YouTube video"
 msgstr ""
 
 msgctxt "browser.close_video_player"

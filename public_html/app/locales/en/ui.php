@@ -727,4 +727,5 @@ return [
     'link_previews_upgrade' => 'This update adds link previews to new messages and thread replies.',
     'remove_link_preview' => 'Remove link preview',
     'play_youtube_video' => 'Play YouTube video',
+    'youtube_video_title' => 'YouTube video',
 ];

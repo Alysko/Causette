@@ -369,6 +369,7 @@ return [
     'remove_link_preview' => 'Remove link preview',
     'link_preview_remove_failed' => 'Could not remove the link preview.',
     'play_youtube_video' => 'Play YouTube video',
+    'youtube_video_title' => 'YouTube video',
     'close_video_player' => 'Close video player',
     'open_video_on_youtube' => 'Open on YouTube',
 ];

@@ -7783,6 +7783,10 @@ msgctxt "ui.play_youtube_video"
 msgid "Play YouTube video"
 msgstr "Lire la vidéo YouTube"
 
+msgctxt "ui.youtube_video_title"
+msgid "YouTube video"
+msgstr "Vidéo YouTube"
+
 msgctxt "browser.remove_link_preview"
 msgid "Remove link preview"
 msgstr "Retirer l’aperçu du lien"
@@ -7794,6 +7798,10 @@ msgstr "Impossible de retirer l’aperçu du lien."
 msgctxt "browser.play_youtube_video"
 msgid "Play YouTube video"
 msgstr "Lire la vidéo YouTube"
+
+msgctxt "browser.youtube_video_title"
+msgid "YouTube video"
+msgstr "Vidéo YouTube"
 
 msgctxt "browser.close_video_player"
 msgid "Close video player"

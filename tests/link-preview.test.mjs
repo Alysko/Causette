@@ -49,7 +49,14 @@ assert.equal(anchor.children[0].children[1].textContent, preview.title);
 assert.equal(remove.dataset.previewRemove, '/api/messages/7/link-preview/remove');
 assert.equal(scope.createLinkPreview(preview, 7, 8, false).children.length, 1);
 assert.equal(scope.createLinkPreview({...preview, url: 'javascript:alert(0)'}, 7, null, true), null);
-const video = scope.createLinkPreview({...preview, youtube: 'abcdefghijk'}, 7, 8, true);
+const videoPreview = { ...preview, url: 'https://www.youtube.com/watch?v=abcdefghijk', youtube: 'abcdefghijk' };
+const video = scope.createLinkPreview(videoPreview, 7, 8, true);
+const [siteLabel, videoTitle] = video.children[0].children[0].children;
+assert.equal(siteLabel.textContent, 'YouTube');
+assert.equal(videoTitle.tagName, 'strong');
+assert.equal(videoTitle.textContent, videoPreview.title);
+const untitled = scope.createLinkPreview({ ...videoPreview, title: '' }, 7, null, false);
+assert.equal(untitled.children[0].children[0].children[1].textContent, 'youtube_video_title');
 assert.equal(video.children[1].dataset.previewPlay, 'abcdefghijk');
 assert.equal(video.children[2].dataset.previewRemove, '/api/threads/7/replies/8/link-preview/remove');
 

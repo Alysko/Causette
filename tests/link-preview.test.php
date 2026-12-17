@@ -33,9 +33,9 @@ expectPreview(LinkPreview::target('See http://news.example.org/article') === 'ht
     'An ordinary public HTTP link can be previewed.');
 
 $requests = [];
-$client = static function (string $target, bool $image) use (&$requests, $url): ?array {
-    $requests[] = [$target, $image];
-    if ($target !== $url || $image) {
+$client = static function (string $target, string $kind) use (&$requests, $url): ?array {
+    $requests[] = [$target, $kind];
+    if ($target !== $url || $kind !== 'html') {
         return null;
     }
     return ['url' => $url, 'body' => <<<'HTML'
@@ -52,7 +52,7 @@ expectPreview($card === [
     'url' => $url, 'title' => '<News> & analysis', 'description' => 'Résumé de l’article',
     'image' => null, 'youtube' => null,
 ], 'Open Graph text must be decoded as text and a failed thumbnail must leave a usable card.');
-expectPreview($requests === [[$url, false], ['https://news.example.org/img/article.jpg', true]],
+expectPreview($requests === [[$url, 'html'], ['https://news.example.org/img/article.jpg', 'image']],
     'Relative thumbnails are resolved against the fetched page.');
 expectPreview(LinkPreview::generate($url, static fn() => null) === null, 'Unavailable pages keep their plain link.');
 $fallback = LinkPreview::generate($url, static fn() => [
@@ -64,6 +64,28 @@ expectPreview(LinkPreview::generate('https://youtu.be/abcdefghijk', static fn() 
     'A recognized YouTube link works even if page metadata is unavailable.');
 expectPreview(LinkPreview::generate('https://youtube.com.example.org/watch?v=abcdefghijk', static fn() => null) === null,
     'An unrelated domain does not provide a YouTube player.');
+
+$videoUrl = 'https://youtu.be/abcdefghijk?si=share-token&t=42';
+$videoRequests = [];
+$video = LinkPreview::generate($videoUrl, static function (string $target, string $kind) use (&$videoRequests): array {
+    $videoRequests[] = [$target, $kind];
+    return ['url' => $target, 'body' => json_encode([
+        'title' => "A video\nwith <tags>",
+        'html' => '<iframe src="https://other.example.org/player"></iframe>',
+        'thumbnail_url' => 'https://other.example.org/thumbnail.jpg',
+    ], JSON_THROW_ON_ERROR)];
+});
+expectPreview($videoRequests === [
+    ['https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk&format=json', 'json'],
+], 'Fetch metadata for the canonical video ID without sending share parameters or fetching off-provider thumbnails.');
+expectPreview($video === [
+    'url' => $videoUrl, 'title' => 'A video with <tags>', 'description' => '', 'image' => null, 'youtube' => 'abcdefghijk',
+], 'Use the provider video title as plain text and ignore its embed HTML.');
+$untitledVideo = LinkPreview::generate($videoUrl, static fn() => [
+    'url' => $videoUrl, 'body' => '<html><title>Before you continue to YouTube</title></html>',
+]);
+expectPreview($untitledVideo['title'] === '' && $untitledVideo['youtube'] === 'abcdefghijk',
+    'An unavailable video title keeps the player available without treating an HTML interstitial as its title.');
 
 $publicDns = static fn() => [['type' => 'A', 'ip' => '93.184.216.34']];
 expectPreview(PreviewHttp::resolve('news.example.org', $publicDns) === '93.184.216.34',
@@ -120,6 +142,16 @@ expectPreview($stored->content === $url && $stored->link_preview_data === '' && 
 expectPreview(MessageLinkPreviews::dismiss(7, 10, 21), 'An author can remove a preview from their own thread reply.');
 expectPreview(MessageLinkPreviews::show((object)['content' => $url . '/updated', 'link_preview_data' => $json]) === null,
     'An older card is hidden when its destination changes.');
+$legacyVideo = MessageLinkPreviews::show((object)[
+    'content' => $videoUrl,
+    'link_preview_data' => json_encode(array_replace($video, ['title' => 'www.youtube.com']), JSON_THROW_ON_ERROR),
+]);
+expectPreview($legacyVideo['title'] === '' && $legacyVideo['youtube'] === 'abcdefghijk',
+    'Legacy cards with a hostname in place of the video title must keep their player and use the localized fallback.');
+expectPreview(MessageLinkPreviews::show((object)[
+    'content' => $videoUrl,
+    'link_preview_data' => json_encode($video, JSON_THROW_ON_ERROR),
+]) === $video, 'Retain the real title on a stored YouTube card.');
 
 require_once __DIR__ . '/../public_html/app/core/Model.php';
 require_once __DIR__ . '/../public_html/app/models/User.php';
@@ -135,9 +167,9 @@ $canvas = imagecreatetruecolor(400, 200);
 ob_start();
 imagepng($canvas);
 $png = ob_get_clean();
-$withImage = LinkPreview::generate($url, static fn(string $target, bool $isImage) => [
+$withImage = LinkPreview::generate($url, static fn(string $target, string $kind) => [
     'url' => $target,
-    'body' => $isImage ? $png : '<html><head><title>Article</title><meta property="og:image" content="/article.png"></head></html>',
+    'body' => $kind === 'image' ? $png : '<html><head><title>Article</title><meta property="og:image" content="/article.png"></head></html>',
 ]);
 $thumbnail = getimagesizefromstring(base64_decode($withImage['image'], true));
 expectPreview($thumbnail[0] === 320 && $thumbnail[1] === 160 && $thumbnail[2] === IMAGETYPE_JPEG,
@@ -158,6 +190,16 @@ ob_start();
 require __DIR__ . '/../public_html/app/views/partials/message-link-preview.php';
 $markup = ob_get_clean();
 expectPreview(!str_contains($markup, 'data-preview-remove'), 'Another viewer must receive no removal control in the initial HTML.');
+
+foreach ([[$video, 'A video with &lt;tags&gt;'], [$untitledVideo, 'ui.youtube_video_title']] as [$videoCard, $expectedTitle]) {
+    $message->link_preview = $videoCard;
+    ob_start();
+    require __DIR__ . '/../public_html/app/views/partials/message-link-preview.php';
+    $markup = ob_get_clean();
+    expectPreview(str_contains($markup, 'class="message-link-preview-host">YouTube</span>')
+        && str_contains($markup, '<strong>' . $expectedTitle . '</strong>'),
+        'The initial HTML must put the YouTube label above the escaped bold title or translated fallback.');
+}
 
 require_once __DIR__ . '/../public_html/app/core/ContentSecurityPolicy.php';
 $videoOrigin = 'https://www.youtube-nocookie.com/embed/';
