@@ -470,8 +470,10 @@ final class ReactionSchemaUpgrade
             WHERE rc.CONSTRAINT_SCHEMA = DATABASE() AND rc.TABLE_NAME = ? ORDER BY rc.REFERENCED_TABLE_NAME", [$table])
             ->fetchAll(PDO::FETCH_NUM);
         $cascades = [['messages', 'root_id', 'id', 'CASCADE'], ['users', 'user_id', 'id', 'CASCADE']];
+        // The shared fresh schema can create the preview column before its own migration validates it.
         $columns = $connection->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'thread_replies' ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'thread_replies' AND COLUMN_NAME <> 'link_preview_data'
+            ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
         $legacyColumns = ['id', 'root_id', 'user_id', 'client_key', 'content', 'created_at'];
         $currentColumns = [...$legacyColumns, 'edited_at', 'deleted_at', 'original_content_digest'];
         $pageIndex = ['root_id', 'id'];
