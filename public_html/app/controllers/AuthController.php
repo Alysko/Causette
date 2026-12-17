@@ -3,9 +3,11 @@ require_once __DIR__ . '/../modules/2fa/TwoFAManager.php';
 require_once __DIR__ . '/../modules/captcha/CaptchaManager.php';
 require_once __DIR__ . '/../core/AccountMail.php';
 require_once __DIR__ . '/../core/AccountPassword.php';
+require_once __DIR__ . '/../core/FriendshipScope.php';
 require_once __DIR__ . '/../core/InvitationCodes.php';
 require_once __DIR__ . '/../core/MailDelivery.php';
 
+use Causette\Accounts\FriendshipScope;
 use Causette\Accounts\InvitationCodes;
 use Causette\Localization\DisplayPreferences;
 use Causette\Mail\MailDelivery;
@@ -66,9 +68,25 @@ class AuthController extends Controller {
                 $this->sendVerificationCode($user, 'sent');
                 $this->redirect('/verify-email');
             }
-            // Verification not required — auto-verify and continue login
-            Database::query("UPDATE users SET email_verified_at = NOW() WHERE id = ?", [$user->id]);
-            $user->email_verified_at = date('Y-m-d H:i:s');
+            $user = FriendshipScope::atomic(static function () use ($user, $passwordBinding): ?object {
+                $userId = (int)$user->id;
+                $account = Database::query('SELECT * FROM users WHERE id = ? FOR UPDATE', [$userId])->fetch();
+                if (!$account || User::isBanned($account)
+                    || !hash_equals($passwordBinding, Auth::passwordBinding($account))
+                ) {
+                    return null;
+                }
+
+                if (empty($account->email_verified_at)) {
+                    self::markEmailVerified($userId);
+                    return User::find($userId) ?: null;
+                }
+                return $account;
+            });
+            if ($user === null) {
+                $this->flash('error', 'invalid');
+                $this->redirect('/login');
+            }
         }
 
         $rememberMe = !empty($_POST['remember_me']);
@@ -250,9 +268,9 @@ class AuthController extends Controller {
         }
 
         $password = password_hash($rawPassword, PASSWORD_DEFAULT);
-        $registration = $this->createRegistration(
+        $registration = FriendshipScope::synchronized(fn (): array => $this->createRegistration(
             $username, $email, $password, $emailVerificationRequired, $inviteCode
-        );
+        ));
         if (isset($registration['error'])) {
             if ($registration['error'] === 'invalid_invite') {
                 $this->recordAuthAttempt($ip, self::AUTH_ATTEMPT_REGISTER_INVITE_FAILED);
@@ -337,6 +355,9 @@ class AuthController extends Controller {
                 }
             }
 
+            if (!$verifyEmail) {
+                FriendshipScope::includeNewMember($userId);
+            }
             $connection->commit();
             return ['userId' => $userId, 'referrerId' => $invite === null ? null : (int)$invite->creator_id];
         } finally {
@@ -370,17 +391,22 @@ class AuthController extends Controller {
         $pendingUserId = (int)$pendingUser->id;
         $id = $_SESSION['email_verification_challenge'] ?? '';
         $code = is_string($_POST['code'] ?? null) ? trim($_POST['code']) : '';
-        $verified = AuthChallenge::attempt($pendingUser, AuthChallenge::VERIFY_EMAIL, $id, $_SERVER['REMOTE_ADDR'] ?? '',
-            static function (object $account, array $challenge) use ($code): bool {
-                if (!empty($account->email_verified_at) || $challenge['context'] !== $account->email
-                    || !AuthChallenge::matchesCode($challenge, $code)
-                ) {
-                    return false;
-                }
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+        $verified = FriendshipScope::synchronized(
+            static fn (): ?bool => AuthChallenge::attempt(
+                $pendingUser, AuthChallenge::VERIFY_EMAIL, $id, $ip,
+                static function (object $account, array $challenge) use ($code): bool {
+                    if (!empty($account->email_verified_at) || $challenge['context'] !== $account->email
+                        || !AuthChallenge::matchesCode($challenge, $code)
+                    ) {
+                        return false;
+                    }
 
-                Database::query('UPDATE users SET email_verified_at = NOW() WHERE id = ?', [$account->id]);
-                return true;
-            });
+                    self::markEmailVerified((int)$account->id);
+                    return true;
+                },
+            ),
+        );
         if ($verified !== true) {
             $this->flash('error', $verified === null ? 'challenge_expired' : 'invalid');
             $this->redirect('/verify-email');
@@ -390,6 +416,11 @@ class AuthController extends Controller {
         $this->autoJoinNewUserToGroup($pendingUserId, (string)($pendingUser->username ?? ''));
         $this->flash('success', 'email_verified');
         $this->redirect('/login');
+    }
+
+    private static function markEmailVerified(int $userId): void {
+        Database::query('UPDATE users SET email_verified_at = NOW() WHERE id = ?', [$userId]);
+        FriendshipScope::includeNewMember($userId);
     }
 
     public function resendVerifyEmail() {
@@ -654,30 +685,15 @@ class AuthController extends Controller {
     }
 
     private function verifyCaptchaOrFail(string $redirectTo): void {
-        $provider = CaptchaManager::getActiveProvider();
-        if ($provider === null) {
-            return;
-        }
-
-        $token = trim((string)($_POST[$provider->getTokenFieldName()] ?? ''));
-        $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-
-        if (!$provider->verify($token, $ip)) {
-            $this->flash('error', 'captcha_failed');
+        $error = CaptchaManager::verify($_POST, $_SERVER['REMOTE_ADDR'] ?? '');
+        if ($error !== null) {
+            $this->flash('error', $error);
             $this->redirect($redirectTo);
         }
     }
 
     private function getCaptchaViewData(): array {
-        $provider = CaptchaManager::getActiveProvider();
-        if ($provider === null) {
-            return [];
-        }
-
-        return [
-            'captchaProvider' => $provider,
-            'captchaSiteKey' => trim((string)(Setting::get('captcha_site_key') ?? '')),
-        ];
+        return CaptchaManager::viewData();
     }
 
     private function hasTooManyAuthAttempts($ip, $actionType) {

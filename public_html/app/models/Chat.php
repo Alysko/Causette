@@ -127,6 +127,55 @@ class Chat extends Model {
 		);
 	}
 
+	public static function supportsPollTimeline(): bool {
+		static $supports = null;
+		return $supports ??= self::supportsPolls() && (bool)self::query(
+			"SELECT COUNT(*) = 2 FROM INFORMATION_SCHEMA.COLUMNS
+			 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME IN ('poll_id', 'poll_backfilled')"
+		)->fetchColumn();
+	}
+
+	public static function attachPollsToMessages(
+		array $messages,
+		int $chatId,
+		int $viewerId,
+		bool $isMember,
+		bool $canModerate
+	): void {
+		$byId = [];
+		foreach ($messages as $message) {
+			if (empty($message->is_system_event) && (int)($message->chat_id ?? 0) === $chatId) {
+				$byId[(int)$message->id][] = $message;
+			}
+		}
+		if ($byId === [] || !self::supportsPollTimeline()) {
+			return;
+		}
+
+		$placeholders = implode(', ', array_fill(0, count($byId), '?'));
+		$polls = self::query(
+			"SELECT m.id AS message_id, p.id, p.chat_id, p.creator_user_id, p.question,
+			        IF(p.expires_at <= NOW(), 'expired', p.status) AS status,
+			        p.expires_at, p.expired_at, p.created_at,
+			        u.username AS creator_username, u.email AS creator_email
+			 FROM messages m
+			 JOIN polls p ON p.id = m.poll_id AND p.chat_id = m.chat_id
+			 JOIN users u ON u.id = p.creator_user_id
+			 WHERE m.chat_id = ? AND m.id IN ($placeholders)",
+			[$chatId, ...array_keys($byId)]
+		)->fetchAll();
+		self::attachPollResults($polls, $viewerId);
+		foreach ($polls as $poll) {
+			$messageId = (int)$poll->message_id;
+			unset($poll->message_id);
+			$poll->can_expire = $isMember && $poll->status === 'active'
+				&& ($canModerate || (int)$poll->creator_user_id === $viewerId);
+			foreach ($byId[$messageId] as $message) {
+				$message->poll = $poll;
+			}
+		}
+	}
+
 	public static function getActivePollForChat(int $chatId, int $currentUserId = 0) {
 		if (!self::supportsPolls() || $chatId <= 0) {
 			return null;
@@ -151,52 +200,54 @@ class Chat extends Model {
 			return null;
 		}
 
-		$poll->creator_username = User::decorateDeletedRetainedUsername($poll->creator_username ?? '', $poll->creator_email ?? null);
-		unset($poll->creator_email);
+		self::attachPollResults([$poll], $currentUserId);
+		return $poll;
+	}
 
+	private static function attachPollResults(array $polls, int $viewerId): void {
+		if ($polls === []) {
+			return;
+		}
+
+		$byId = [];
+		foreach ($polls as $poll) {
+			$poll->creator_username = User::decorateDeletedRetainedUsername($poll->creator_username, $poll->creator_email);
+			unset($poll->creator_email);
+			$poll->options = [];
+			$poll->total_votes = 0;
+			$poll->user_has_voted = false;
+			$poll->user_voted_option_id = 0;
+			$byId[(int)$poll->id] = $poll;
+		}
+
+		$placeholders = implode(', ', array_fill(0, count($byId), '?'));
 		$options = self::query(
 			"SELECT po.id, po.poll_id, po.option_text, po.sort_order,
 			        COUNT(pv.id) AS vote_count,
+			        MAX(CASE WHEN pv.user_id = ? THEN 1 ELSE 0 END) AS selected_by_current_user,
 			        GROUP_CONCAT(DISTINCT voter.username ORDER BY voter.username SEPARATOR ', ') AS voter_usernames
 			 FROM poll_options po
 			 LEFT JOIN poll_votes pv ON pv.poll_option_id = po.id AND pv.poll_id = po.poll_id
 			 LEFT JOIN users voter ON voter.id = pv.user_id
-			 WHERE po.poll_id = ?
+			 WHERE po.poll_id IN ($placeholders)
 			 GROUP BY po.id, po.poll_id, po.option_text, po.sort_order
-			 ORDER BY po.sort_order ASC",
-			[(int)$poll->id]
+			 ORDER BY po.poll_id, po.sort_order",
+			[$viewerId, ...array_keys($byId)]
 		)->fetchAll();
-
-		$userVotedOptionId = 0;
-		if ($currentUserId > 0) {
-			$userVotedOptionId = (int)self::query(
-				"SELECT poll_option_id
-				 FROM poll_votes
-				 WHERE poll_id = ? AND user_id = ?
-				 LIMIT 1",
-				[(int)$poll->id, $currentUserId]
-			)->fetchColumn();
-		}
-
-		$totalVotes = (int)self::query(
-			"SELECT COUNT(*) FROM poll_votes WHERE poll_id = ?",
-			[(int)$poll->id]
-		)->fetchColumn();
-
 		foreach ($options as $option) {
-			$option->vote_count = (int)($option->vote_count ?? 0);
+			$poll = $byId[(int)$option->poll_id];
+			$option->vote_count = (int)$option->vote_count;
 			$option->voter_usernames = trim((string)($option->voter_usernames ?? ''));
 			$option->voters = $option->voter_usernames === ''
 				? []
 				: array_values(array_filter(array_map('trim', explode(',', $option->voter_usernames)), static fn($value) => $value !== ''));
-			$option->selected_by_current_user = $userVotedOptionId > 0 && (int)$option->id === $userVotedOptionId;
+			$option->selected_by_current_user = (bool)$option->selected_by_current_user;
+			$poll->options[] = $option;
+			$poll->total_votes += $option->vote_count;
+			if ($option->selected_by_current_user) {
+				$poll->user_has_voted = true;
+				$poll->user_voted_option_id = (int)$option->id;
+			}
 		}
-
-		$poll->options = $options;
-		$poll->total_votes = $totalVotes;
-		$poll->user_has_voted = $userVotedOptionId > 0;
-		$poll->user_voted_option_id = $userVotedOptionId;
-
-		return $poll;
 	}
 }

@@ -47,12 +47,18 @@ final class FixtureQueryResult
     {
         return $this->value;
     }
+
+    public function fetchAll(int $mode): array
+    {
+        return $this->value;
+    }
 }
 
 final class Database
 {
     public static object $account;
     public static bool $crossedFixtureBoundary = false;
+    public static array $mailSettings = [];
     private bool $inTransaction = false;
 
     public static function getInstance(): self
@@ -68,6 +74,9 @@ final class Database
     public static function query(string $sql, array $parameters = []): FixtureQueryResult
     {
         $query = preg_replace('/\s+/', ' ', trim($sql));
+        if (str_starts_with($query, 'SELECT `key`, `value` FROM settings WHERE `key` IN (')) {
+            return new FixtureQueryResult(array_intersect_key(self::$mailSettings, array_flip($parameters)));
+        }
         return match ($query) {
             'SELECT * FROM users WHERE username = ?' => new FixtureQueryResult(
                 $parameters === ['fixture-user'] ? self::$account : false,
@@ -213,7 +222,35 @@ function checkMfaDelivery(DeliveryOutcome $outcome): void
     }
 }
 
+function checkEmailFactorPolicy(array $settings, bool $required): void
+{
+    Database::$mailSettings = $settings;
+    require_once __DIR__ . '/../public_html/app/modules/2fa/email/EmailTwoFAProvider.php';
+    (new ReflectionProperty(TwoFAManager::class, 'providers'))->setValue(null, [new EmailTwoFAProvider()]);
+
+    $provider = TwoFAManager::getAvailableProvider(2);
+    if ($provider?->getName() !== ($required ? 'email' : null)) {
+        throw new LogicException('Email factor selection must reflect saved mail policy independently of delivery readiness');
+    }
+}
+
 $failures = 0;
+foreach ([
+    'fresh installation' => [['mail_host' => '', 'mail_user' => '', 'mail_pass' => '', 'mail_from' => '', 'mail_from_name' => 'Causette'], false],
+    'working SMTP' => [['mail_transport' => 'smtp', 'mail_host' => 'mail.example.test', 'mail_user' => 'fixture'], true],
+    'saved SMTP awaiting repair' => [['mail_transport' => 'smtp', 'mail_host' => '', 'mail_user' => ''], true],
+    'legacy SMTP awaiting repair' => [['mail_host' => '', 'mail_user' => 'fixture'], true],
+    'legacy sender awaiting repair' => [['mail_from' => 'sender@example.test'], true],
+    'saved PHP transport' => [['mail_transport' => 'php'], true],
+] as $name => [$settings, $required]) {
+    try {
+        checkEmailFactorPolicy($settings, $required);
+        echo $name . ": passed\n";
+    } catch (Throwable $error) {
+        $failures++;
+        fwrite(STDERR, $name . ': ' . $error->getMessage() . "\n");
+    }
+}
 foreach (DeliveryOutcome::cases() as $outcome) {
     try {
         checkMfaDelivery($outcome);

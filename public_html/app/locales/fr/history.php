@@ -5,15 +5,15 @@
 declare(strict_types=1);
 
 return [
-    'user_auto_joined' => '{actor} a rejoint automatiquement le groupe',
-    'group_created' => '{actor} a créé le groupe',
-    'user_added' => '{actor} a ajouté {member} au groupe',
-    'user_removed' => '{actor} a retiré {member} du groupe',
-    'ownership_transferred' => '{actor} a transféré la gestion du groupe à {member}',
-    'user_left' => '{actor} a quitté le groupe',
+    'user_auto_joined' => '{actor} a rejoint automatiquement la conversation',
+    'group_created' => '{actor} a créé la conversation',
+    'user_added' => '{actor} a ajouté {member} à la conversation',
+    'user_removed' => '{actor} a retiré {member} de la conversation',
+    'ownership_transferred' => '{actor} a transféré la propriété de la conversation à {member}',
+    'user_left' => '{actor} a quitté la conversation',
     'user_deleted' => 'Compte supprimé. {path}',
-    'ownership_taken' => '{actor} a pris la gestion du groupe',
-    'ownership_taken_from' => '{actor} a pris la gestion du groupe, précédemment assurée par {member}',
+    'ownership_taken' => '{actor} a pris la gestion de la conversation',
+    'ownership_taken_from' => '{actor} a repris à {member} la gestion de la conversation',
     'moderator_promoted' => '{actor} a nommé {member} modérateur',
     'moderator_demoted' => '{actor} a retiré le rôle de modérateur à {member}',
     'user_muted' => '{actor} a retiré à {member} le droit d’envoyer des messages',

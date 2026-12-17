@@ -11,6 +11,9 @@
         } elseif ($flashError === 'captcha_failed') {
             $toastMessage = \Causette\Localization\Locale::current()->text('ui.captcha_verification_failed_please_try_again');
             $toastKind = 'error';
+        } elseif ($flashError === 'captcha_unavailable') {
+            $toastMessage = \Causette\Localization\Locale::current()->text('ui.captcha_unavailable');
+            $toastKind = 'error';
         } elseif ($flashError !== null) {
             $toastMessage = \Causette\Localization\Locale::current()->text('ui.unable_to_process_reset_request');
             $toastKind = 'error';

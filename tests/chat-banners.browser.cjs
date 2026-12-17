@@ -10,6 +10,11 @@ const secondChat = '/c/1010-2020-3030-4041';
 const question = 'Thé <mark>chaud</mark> & café ?';
 const labels = ['<mark>Thé</mark>', 'Café & lait'];
 const savedQuestion = 'Sondage sauvegardé <mark>Thé</mark> ?';
+const activePollCard = '#messages [data-chat-poll][data-poll-status="active"]';
+const activePollQuestion = `${activePollCard} .chat-poll-question`;
+const activePollMeta = `${activePollCard} .chat-poll-meta`;
+const activePollOptions = `${activePollCard} .chat-poll-options`;
+const activePollExpire = `${activePollCard} [data-poll-expire]`;
 const adminPassword = 'fixture-only-password';
 const operatorToken = 'fixture-only-operator-token-2026-fixture-only-operator-token';
 
@@ -292,10 +297,10 @@ async function checkDisplayPreferences(browser, errors) {
     await admin.locator('#create-poll-option-1').fill('Choice 1');
     await admin.locator('#create-poll-option-2').fill('Choice 2');
     await post(admin, '/api/chats/group/poll/create', () => admin.locator('#create-poll-submit').click());
-    await waitForText(member, '#active-poll-question', 'Display preference fixture');
-    assert.match(await admin.locator('#active-poll-meta').textContent(), /^Se termine le \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} ·/);
-    assert.match(await member.locator('#active-poll-meta').textContent(), /^Expires \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} (AM|PM) ·/);
-    await post(admin, '/api/chats/group/poll/expire', () => admin.locator('#active-poll-expire').click());
+    await waitForText(member, activePollQuestion, 'Display preference fixture');
+    assert.match(await admin.locator(activePollMeta).textContent(), /^Se termine le \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} ·/);
+    assert.match(await member.locator(activePollMeta).textContent(), /^Expires \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} (AM|PM) ·/);
+    await post(admin, '/api/chats/group/poll/expire', () => admin.locator(activePollExpire).click());
 
     const historyButton = member.locator('#notification-history-button');
     if (await historyButton.getAttribute('aria-expanded') === 'false') {
@@ -353,12 +358,12 @@ async function checkSavedPoll(owner, member) {
     await Promise.all([owner, member].map(async (page) => {
         assert.equal((await page.goto(origin + secondChat)).status(), 200);
         await waitForText(page, '#pinned-message-content', 'Other room');
-        await waitForText(page, '#active-poll-question', savedQuestion);
-        assert.equal(await page.locator('#active-poll-banner').getAttribute('data-active-poll-id'), '71');
-        assert.equal(await page.locator('#active-poll-banner mark').count(), 0);
-        assert.equal(await page.locator('#active-poll-question').textContent(), savedQuestion);
-        await waitForText(page, '#active-poll-meta', '1 vote');
-        const optionText = page.locator('#active-poll-options [data-poll-vote-option-id="171"]');
+        await waitForText(page, activePollQuestion, savedQuestion);
+        assert.equal(await page.locator(activePollCard).getAttribute('data-poll-id'), '71');
+        assert.equal(await page.locator(`${activePollCard} mark`).count(), 0);
+        assert.equal(await page.locator(activePollQuestion).textContent(), savedQuestion);
+        await waitForText(page, activePollMeta, '1 vote');
+        const optionText = page.locator(`${activePollOptions} [data-poll-vote-option-id="171"]`);
         assert.equal(await optionText.getAttribute('title'), 'fixturepeer');
         assert.equal(await optionText.getAttribute('aria-label'), labels[0] + ' (1 vote)');
         assert.equal(await optionText.isDisabled(), page === member);
@@ -388,12 +393,12 @@ async function checkLocalization(browser, errors) {
     await owner.locator('#create-poll-option-1').fill('Café & lait');
     await owner.locator('#create-poll-option-2').fill('Thé & citron');
     await post(owner, '/api/chats/group/poll/create', () => owner.locator('#create-poll-submit').click());
-    const option = voter.locator('#active-poll-options button').first();
+    const option = voter.locator(`${activePollOptions} button`).first();
     await post(voter, '/api/chats/group/poll/vote', () => option.click());
 
     for (const [page, language] of [[owner, 'fr'], [voter, 'en']]) {
-        await waitForText(page, '#active-poll-meta', '1 vote');
-        const poll = await page.locator('#active-poll-meta').textContent();
+        await waitForText(page, activePollMeta, '1 vote');
+        const poll = await page.locator(activePollMeta).textContent();
         if (language === 'fr') {
             assert.match(poll, /^Se termine le \d{1,2} \p{L}/u, 'The poll expiry should use a French date');
             assert.match(poll, / · 1 vote · par fixtureadmin$/);
@@ -406,10 +411,10 @@ async function checkLocalization(browser, errors) {
             assert.match(poll, /^Expires \p{L}+ \d{1,2},/u);
             assert.match(poll, / · 1 vote · by fixtureadmin$/);
         }
-        assert.equal(await page.locator('#active-poll-options button').first().getAttribute('aria-label'),
+        assert.equal(await page.locator(`${activePollOptions} button`).first().getAttribute('aria-label'),
             'Café & lait (1 vote)');
         await page.reload();
-        await waitForText(page, '#active-poll-meta', poll);
+        await waitForText(page, activePollMeta, poll);
 
         // A newly installed page must not load a cached script from the preceding version.
         const script = await page.locator('script[src*="/assets/js/chat.js"]').getAttribute('src');
@@ -741,13 +746,13 @@ async function checkPollComposer(browser, errors) {
         const epoch = (value) => Date.parse(value.replace(' ', 'T') + 'Z');
         assert.equal((epoch(poll.expires_at) - epoch(poll.created_at)) / 3600000, hours);
     };
-    const close = () => post(owner, '/api/chats/group/poll/expire', () => owner.locator('#active-poll-expire').click());
+    const close = () => post(owner, '/api/chats/group/poll/expire', () => owner.locator(activePollExpire).click());
 
     const first = await create(['Premier', 'Second'], '24h', 'options_json');
     assert.equal(first.status, 200, 'Legacy poll clients continue to work');
     checkDuration(first.data.active_poll, 24);
     await owner.reload();
-    await waitForText(owner, '#active-poll-question', 'Fixture de durée');
+    await waitForText(owner, activePollQuestion, 'Fixture de durée');
     await close();
 
     const options = Array.from({ length: 10 }, (_, index) => `Option ${index + 1}`);
@@ -757,14 +762,14 @@ async function checkPollComposer(browser, errors) {
     assert.deepEqual(custom.data.active_poll.options.map(option => option.option_text), options);
     assert.equal((await create(['Premier', 'Second'], '1d')).status, 409, 'One active poll per group');
     await owner.reload();
-    await waitForText(owner, '#active-poll-question', 'Fixture de durée');
+    await waitForText(owner, activePollQuestion, 'Fixture de durée');
     await close();
 
     const sixtyDays = await create(['Premier', 'Second'], '60d');
     assert.equal(sixtyDays.status, 200);
     checkDuration(sixtyDays.data.active_poll, 60 * 24);
     await owner.reload();
-    await waitForText(owner, '#active-poll-question', 'Fixture de durée');
+    await waitForText(owner, activePollQuestion, 'Fixture de durée');
     await close();
 
     for (const expiry of ['0h', '25h', '61d', '1.5h', '1w']) {
@@ -805,13 +810,13 @@ async function checkPollComposer(browser, errors) {
 
     await member.setViewportSize({ width: 390, height: 700 });
     await member.reload();
-    await waitForText(member, '#active-poll-question', 'Quel choix préférez-vous ?');
-    const vote = member.locator('#active-poll-options button').last();
+    await waitForText(member, activePollQuestion, 'Quel choix préférez-vous ?');
+    const vote = member.locator(`${activePollOptions} button`).last();
     assert.equal(await vote.getAttribute('aria-label'), 'Été <mark> & café ☕ (0 votes)');
-    assert.equal(await member.locator('#active-poll-options mark').count(), 0);
-    assert.equal(await member.locator('#active-poll-options button').count(), choices.length);
+    assert.equal(await member.locator(`${activePollOptions} mark`).count(), 0);
+    assert.equal(await member.locator(`${activePollOptions} button`).count(), choices.length);
     await post(member, '/api/chats/group/poll/vote', () => vote.click());
-    await waitForText(owner, '#active-poll-meta', '1 vote');
+    await waitForText(owner, activePollMeta, '1 vote');
     await close();
 
     await open();
@@ -1265,7 +1270,7 @@ async function checkPrologueImport(browser, errors) {
     assert.equal(await submitForm(member, '/2fa', member.getByRole('button', { name: 'Verify', exact: true })), 302);
     assert.equal((await member.goto(origin + firstChat)).status(), 200);
     await waitForText(member, '#messages', 'Message from Prologue : café');
-    await waitForText(member, '#active-poll-question', 'Imported poll');
+    await waitForText(member, activePollQuestion, 'Imported poll');
     const attachment = await member.evaluate(async () => {
         const response = await fetch('/a/1111222233334444/1122334455667788.png');
         return { status: response.status, type: response.headers.get('content-type'), bytes: (await response.arrayBuffer()).byteLength };
@@ -1843,28 +1848,33 @@ async function run() {
         await owner.locator('#create-poll-question').fill(question);
         await owner.locator('#create-poll-option-1').fill(labels[0]);
         await owner.locator('#create-poll-option-2').fill(labels[1]);
-        await post(owner, '/api/chats/group/poll/create', () => owner.locator('#create-poll-submit').click());
-        await waitForText(owner, '#active-poll-question', question);
-        await waitForText(member, '#active-poll-question', question);
-        assert.equal(await member.locator('#active-poll-banner mark').count(), 0);
+        const createdPoll = await post(owner, '/api/chats/group/poll/create', () => owner.locator('#create-poll-submit').click());
+        await waitForText(owner, activePollQuestion, question);
+        await waitForText(member, activePollQuestion, question);
+        assert.equal(await member.locator(`${activePollCard} mark`).count(), 0);
 
         await owner.reload();
-        await waitForText(owner, '#active-poll-question', question);
-        const vote = member.locator('#active-poll-options button').first();
+        await waitForText(owner, activePollQuestion, question);
+        const vote = member.locator(`${activePollOptions} button`).first();
         assert.equal(await vote.getAttribute('aria-label'), labels[0] + (memberLanguage === 'fr' ? ' (0 vote)' : ' (0 votes)'));
         if (memberLanguage === 'fr') {
-            await waitForText(member, '#active-poll-banner', 'Sondage en cours');
-            await waitForText(member, '#active-poll-meta', 'Se termine le');
+            await waitForText(member, activePollCard, 'Sondage en cours');
+            await waitForText(member, activePollMeta, 'Se termine le');
         }
-        assert.equal(await member.locator('#active-poll-expire').isHidden(), true);
+        assert.equal(await member.locator(activePollExpire).isHidden(), true);
         await post(member, '/api/chats/group/poll/vote', () => vote.click());
-        await member.waitForFunction(() => document.querySelector('#active-poll-options button').disabled);
-        await waitForText(owner, '#active-poll-meta', '1 vote');
-        assert.equal(await owner.locator('#active-poll-options button').first().getAttribute('title'), 'fixturepeer');
-        await post(owner, '/api/chats/group/poll/expire', () => owner.locator('#active-poll-expire').click());
-        await owner.locator('#active-poll-banner').waitFor({ state: 'hidden' });
-        await member.locator('#active-poll-banner').waitFor({ state: 'hidden' });
-        assert.equal(await member.locator('#active-poll-options button').count(), 0);
+        await member.waitForFunction(selector => document.querySelector(selector)?.disabled, `${activePollOptions} button`);
+        await waitForText(owner, activePollMeta, '1 vote');
+        assert.equal(await owner.locator(`${activePollOptions} button`).first().getAttribute('title'), 'fixturepeer');
+        await post(owner, '/api/chats/group/poll/expire', () => owner.locator(activePollExpire).click());
+        const expired = `#messages [data-poll-id="${Number(createdPoll.active_poll.id)}"][data-poll-status="expired"]`;
+        await Promise.all([owner, member].map(async (page) => {
+            await page.locator(expired).waitFor();
+            const options = page.locator(`${expired} [data-poll-vote-option-id]`);
+            assert.equal(await options.count(), labels.length);
+            assert.equal(await options.first().isDisabled(), true);
+            assert.equal(await options.first().getAttribute('title'), 'fixturepeer');
+        }));
         console.log('Poll creation, reload, member vote, result refresh, and expiry worked across both accounts.');
 
         let reportSnapshot;

@@ -109,7 +109,7 @@ function renderLocalizationView(string $view, array $data): string
     return (string)ob_get_clean();
 }
 
-if (GroupHistoryText::localize('user_auto_joined', 'billy joined via auto-join', Locale::resolve('fr')) !== 'billy a rejoint automatiquement le groupe') {
+if (GroupHistoryText::localize('user_auto_joined', 'billy joined via auto-join', Locale::resolve('fr')) !== 'billy a rejoint automatiquement la conversation') {
     throw new RuntimeException('Stored automatic join events must be rendered in the viewer’s language.');
 }
 
@@ -131,8 +131,8 @@ $deletedChat = (object)[
     'attachment_count' => 3,
 ];
 $cases = [
-    'fr' => [1, 'Aucune publication sur ce serveur.', 'Les publications doivent contenir entre 1 et 500 caractères', '1 message · 3 pièces jointes', 'alice a ajouté bob au groupe'],
-    'en' => [2, 'No posts on this server yet.', 'Posts must be between 1 and 500 characters', '1 message · 3 attachments', 'alice added bob to group'],
+    'fr' => [1, 'Aucune publication sur ce serveur.', 'Les publications doivent contenir entre 1 et 500 caractères', '1 message · 3 pièces jointes', 'alice a ajouté bob à la conversation'],
+    'en' => [2, 'No posts on this server yet.', 'Posts must be between 1 and 500 characters', '1 message · 3 attachments', 'alice added bob to the conversation'],
 ];
 foreach ($cases as $language => [$accountId, $emptyPosts, $invalidContent, $trashCounts, $groupEvent]) {
     Auth::$accountId = $accountId;

@@ -14,6 +14,7 @@ function fixture(language, response) {
             isConnected: true,
             value: '',
             innerHTML: '',
+            replaceChildren() { this.innerHTML = ''; },
             classList: {
                 contains: (key) => classes.has(key),
                 toggle: (key, value) => value ? classes.add(key) : classes.delete(key),
@@ -33,6 +34,7 @@ function fixture(language, response) {
     ]);
     const localizedUrl = language === 'fr' ? '/community/assets/locales/emoji-fr.json' : null;
     const context = createContext({
+        AbortController,
         document: { getElementById: (id) => controls.get(id), addEventListener() {}, createElement: () => ({}) },
         window: {
             CAUSETTE_EMOJI_ANNOTATIONS_URL: localizedUrl,

@@ -15,20 +15,32 @@ final class SecretSettings
 {
     public const SMTP = 'mail_pass';
     public const VAPID = 'push_vapid_private_key';
-    public const NAMES = [self::SMTP, self::VAPID];
+    public const CAPTCHA = 'captcha_secret_key';
+    public const NAMES = [self::SMTP, self::VAPID, self::CAPTCHA];
 
     public static function read(string $name): ?string
     {
         self::requireSecret($name);
-        $record = Setting::get($name);
+        return self::open($name, Setting::get($name));
+    }
+
+    public static function open(string $name, ?string $record): ?string
+    {
+        self::requireSecret($name);
         if ($record === null || $record === '') {
             return null;
         }
-        if (!is_string($record) || !str_starts_with($record, 'g1.')) {
+        if (!str_starts_with($record, 'g1.')) {
             throw new RuntimeException('The integration secret needs the protected storage upgrade.');
         }
 
         return self::keyring()->open($name, $record);
+    }
+
+    public static function seal(string $name, string $value): string
+    {
+        self::requireSecret($name);
+        return self::keyring()->seal($name, $value);
     }
 
     public static function save(array $publicSettings, string $name, string $replacement): void
@@ -39,7 +51,7 @@ final class SecretSettings
         }
         self::underStorageLock(static function () use ($publicSettings, $name, $replacement): void {
             if ($replacement !== '') {
-                $publicSettings[$name] = self::keyring()->seal($name, $replacement);
+                $publicSettings[$name] = self::seal($name, $replacement);
             } else {
                 self::read($name);
             }

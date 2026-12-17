@@ -1,4 +1,5 @@
 <?php
+use Causette\Calls\CallConversation;
 use Causette\Chat\GroupHistoryText;
 use Causette\Chat\PollDraft;
 use Causette\Http\ChatResponse;
@@ -6,14 +7,19 @@ use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
 use Causette\Messaging\ComposerDrafts;
 use Causette\Messaging\ConversationNotifications;
+use Causette\Messaging\LinkPreview;
+use Causette\Messaging\MessageLinkPreviews;
 use Causette\Messaging\RandomDraw;
+use Causette\Messaging\SavedMessages;
 use Causette\Messaging\ThreadReplyMedia;
 use Causette\Messaging\ThreadReplies;
+use Causette\Messaging\TimelineMessageFlags;
 use Causette\Security\ConversationRead;
 use Causette\Storage\AttachmentBudget;
 use Causette\Storage\ChannelDocuments;
 
 require_once __DIR__ . '/../core/AttachmentBudget.php';
+require_once __DIR__ . '/../core/CallConversation.php';
 require_once __DIR__ . '/../core/ChatResponse.php';
 require_once __DIR__ . '/../core/ChannelDocuments.php';
 require_once __DIR__ . '/../core/ConversationRead.php';
@@ -21,8 +27,11 @@ require_once __DIR__ . '/../core/ComposerDrafts.php';
 require_once __DIR__ . '/../core/PollDraft.php';
 require_once __DIR__ . '/../core/ThreadReplies.php';
 require_once __DIR__ . '/../core/ThreadReplyMedia.php';
+require_once __DIR__ . '/../core/TimelineMessageFlags.php';
 require_once __DIR__ . '/../core/ConversationNotifications.php';
+require_once __DIR__ . '/../core/MessageLinkPreviews.php';
 require_once __DIR__ . '/../core/RandomDraw.php';
+require_once __DIR__ . '/../core/SavedMessages.php';
 
 class ChatController extends Controller {
     private const GROUP_CHAT_USER_LIMIT = 999;
@@ -172,15 +181,25 @@ class ChatController extends Controller {
         return self::GROUP_VISIBILITY_NONE;
     }
 
-    private function getGroupMember(int $chatId, int $userId) {
+    private function getGroupMember(int $chatId, int $userId, bool $lock = false) {
         if ($chatId <= 0 || $userId <= 0) {
             return null;
         }
 
         return Database::query(
-            "SELECT * FROM chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1",
+            "SELECT * FROM chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             [$chatId, $userId]
         )->fetch();
+    }
+
+    private function lockPollGroup(int $chatId): object|false
+    {
+        $columns = $this->supportsChatSoftDelete() ? ', deleted_at' : '';
+        $chat = Database::query(
+            "SELECT id, type, created_by$columns FROM chats WHERE id = ? FOR UPDATE",
+            [$chatId]
+        )->fetch();
+        return $chat && !$this->chatIsSoftDeleted($chat) && Chat::isGroupType($chat->type ?? null) ? $chat : false;
     }
 
     private function isGroupOwner($chat, int $userId): bool {
@@ -438,10 +457,11 @@ class ChatController extends Controller {
         $count = (int)Database::query(
             "SELECT COUNT(*)
              FROM calls c
+             JOIN chats ch ON ch.id = c.chat_id
              JOIN call_participants cp ON cp.call_id = c.id
              WHERE c.status = 'active'
                AND cp.user_id = ?
-               AND cp.left_at IS NULL",
+               AND cp.left_at IS NULL" . CallConversation::liveFilter(),
             [$userId]
         )->fetchColumn();
 
@@ -463,8 +483,9 @@ class ChatController extends Controller {
     }
 
     private function getFirstUnseenMessageId(int $chatId, int $lastSeenMessageId): int {
+        $pollFilter = Chat::supportsPollTimeline() ? ' AND poll_backfilled = 0' : '';
         $messageId = (int)Database::query(
-            "SELECT id FROM messages WHERE chat_id = ? AND id > ? ORDER BY id ASC LIMIT 1",
+            "SELECT id FROM messages WHERE chat_id = ? AND id > ?$pollFilter ORDER BY id ASC LIMIT 1",
             [$chatId, $lastSeenMessageId]
         )->fetchColumn();
 
@@ -472,8 +493,9 @@ class ChatController extends Controller {
     }
 
     private function getLatestMessageId(int $chatId): int {
+        $pollFilter = Chat::supportsPollTimeline() ? ' AND poll_backfilled = 0' : '';
         $messageId = (int)Database::query(
-            "SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM messages WHERE chat_id = ?$pollFilter ORDER BY id DESC LIMIT 1",
             [$chatId]
         )->fetchColumn();
 
@@ -694,14 +716,18 @@ class ChatController extends Controller {
         Message::attachQuoteMentionMaps($messages);
         Message::attachReactions($messages, (int)$currentUserId);
         if (!$isReadOnlyPublicViewer) {
-            ThreadReplies::attachCounts($messages);
+            ThreadReplies::attachSummaries($messages, (int)$currentUserId);
         }
         Attachment::attachSubmittedToMessages($messages);
+        MessageLinkPreviews::attach($messages);
 
-        if ($historyAnchor === null && $this->supportsSystemEvents()) {
+        $canReadTimeline = $isMember || $isReadOnlyPublicViewer;
+        $hasPollTimeline = $isGroupChat && $canReadTimeline && Chat::supportsPollTimeline();
+        if ($historyAnchor === null && $canReadTimeline && $this->supportsSystemEvents()) {
+            $legacyPollFilter = $hasPollTimeline ? " AND event_type <> 'poll_created'" : '';
             $systemEvents = Database::query(
                 "SELECT id, chat_id, event_type, content, created_at, 1 AS is_system_event
-                 FROM chat_system_events WHERE chat_id = ? ORDER BY created_at DESC, id DESC LIMIT 100",
+                 FROM chat_system_events WHERE chat_id = ?$legacyPollFilter ORDER BY created_at DESC, id DESC LIMIT 100",
                 [(int)$chat->id]
             )->fetchAll();
 
@@ -762,6 +788,11 @@ class ChatController extends Controller {
             $activePoll = Chat::getActivePollForChat((int)$chat->id, (int)$currentUserId);
             $activePoll = $this->enrichActivePollPermissions($activePoll, $chat, (int)$currentUserId, $isCurrentUserAdmin);
         }
+        if ($hasPollTimeline) {
+            Chat::attachPollsToMessages($pinnedMessage ? [...$messages, $pinnedMessage] : $messages,
+                (int)$chat->id, $currentUserId, $isMember,
+                $isMember && $this->canModerateGroupMembers($chat, $currentUserId, $isCurrentUserAdmin));
+        }
 
         $groupEditWindow = 'never';
         $groupDeleteWindow = 'never';
@@ -785,17 +816,7 @@ class ChatController extends Controller {
             }
         }
 
-        $quotedIds = Database::query(
-            "SELECT DISTINCT quoted_message_id FROM messages WHERE chat_id = ? AND quoted_message_id IS NOT NULL",
-            [(int)$chat->id]
-        )->fetchAll(PDO::FETCH_COLUMN);
-        $quotedIdSet = array_flip($quotedIds ?: []);
-        foreach ($messages as $message) {
-            if (!($message->is_system_event ?? false)) {
-                $message->is_quoted = isset($quotedIdSet[(int)$message->id]);
-                $message->has_attachments = !empty($message->attachments) && is_array($message->attachments) && count($message->attachments) > 0;
-            }
-        }
+        TimelineMessageFlags::attach((int) $chat->id, $messages);
 
         $this->view('chat', [
             'chat' => $chat,
@@ -824,7 +845,7 @@ class ChatController extends Controller {
             'isUserInActiveCall' => $isUserInActiveCall,
             'pinnedMessage' => $pinnedMessage,
             'activePoll' => $activePoll,
-            'canCreatePoll' => $isGroupChat && $isMember && $this->supportsPolls(),
+            'canCreatePoll' => $isMember && $hasPollTimeline,
             'groupEditWindow' => $groupEditWindow,
             'groupDeleteWindow' => $groupDeleteWindow,
             'csrf' => $this->csrfToken()
@@ -909,7 +930,7 @@ class ChatController extends Controller {
         Auth::requireAuth();
         Auth::csrfValidate();
 
-        if (!$this->supportsPolls()) {
+        if (!Chat::supportsPollTimeline()) {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.polls_are_not_available_until_the_database_is_updated')], 503);
         }
 
@@ -969,6 +990,13 @@ class ChatController extends Controller {
         try {
             $pdo->beginTransaction();
 
+            // Hold the group and its membership row through the insert, including for the first poll.
+            $chat = $this->lockPollGroup($chatId);
+            $account = $this->lockPollAccount($userId);
+            if (!$chat || !$account || !$this->getGroupMember($chatId, $userId, true)) {
+                $pdo->rollBack();
+                $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_group_members_can_create_polls')], 403);
+            }
             Chat::cleanupExpiredPollsForChat($chatId);
 
             $activePollId = (int)Database::query(
@@ -994,8 +1022,13 @@ class ChatController extends Controller {
                 );
             }
 
+            Database::query(
+                'INSERT INTO messages (chat_id, user_id, content, created_at, poll_id)
+                 SELECT chat_id, creator_user_id, question, created_at, id FROM polls WHERE id = ? AND chat_id = ?',
+                [$pollId, $chatId]
+            );
             $pdo->commit();
-        } catch (Throwable $e) {
+        } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
@@ -1005,25 +1038,6 @@ class ChatController extends Controller {
 
         $activePoll = Chat::getActivePollForChat($chatId, $userId);
         $activePoll = $this->enrichActivePollPermissions($activePoll, $chat, $userId, $isCurrentUserAdmin);
-
-        if ($activePoll) {
-            $optionLines = [];
-            foreach ((array)($activePoll->options ?? []) as $option) {
-                $optionText = trim((string)($option->option_text ?? ''));
-                if ($optionText === '') {
-                    continue;
-                }
-                $optionLines[] = '• ' . $optionText;
-            }
-
-            $creatorName = trim((string)($activePoll->creator_username ?? ($user->username ?? 'A member')));
-            $content = 'Poll created by ' . $creatorName . ': ' . (string)$activePoll->question;
-            if (!empty($optionLines)) {
-                $content .= "\n" . implode("\n", $optionLines);
-            }
-
-            $this->appendSystemEvent($chatId, 'poll_created', $content);
-        }
 
         $this->json([
             'success' => true,
@@ -1050,46 +1064,58 @@ class ChatController extends Controller {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.invalid_payload')], 400);
         }
 
-        $chat = $this->supportsChatSoftDelete()
-            ? Database::query("SELECT id, type, created_by, deleted_at FROM chats WHERE id = ?", [$chatId])->fetch()
-            : Database::query("SELECT id, type, created_by FROM chats WHERE id = ?", [$chatId])->fetch();
-        if (!$chat || $this->chatIsSoftDeleted($chat) || !Chat::isGroupType($chat->type ?? null)) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.group_chat_not_found')], 404);
-        }
-
-        $member = $this->getGroupMember($chatId, $userId);
-        if (!$member) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_group_members_can_vote')], 403);
-        }
-
-        Chat::cleanupExpiredPollsForChat($chatId);
-
-        $poll = Database::query(
-            "SELECT id, status, expires_at FROM polls WHERE id = ? AND chat_id = ? LIMIT 1",
-            [$pollId, $chatId]
-        )->fetch();
-        if (!$poll) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.poll_not_found')], 404);
-        }
-
-        if (strtolower((string)$poll->status) !== 'active') {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.this_poll_is_closed')], 409);
-        }
-
-        $pollOption = Database::query(
-            "SELECT id FROM poll_options WHERE id = ? AND poll_id = ? LIMIT 1",
-            [$optionId, $pollId]
-        )->fetch();
-        if (!$pollOption) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.poll_option_not_found')], 404);
-        }
-
+        $pdo = Database::getInstance();
         try {
-            Database::query(
-                "INSERT INTO poll_votes (poll_id, poll_option_id, user_id) VALUES (?, ?, ?)",
-                [$pollId, $optionId, $userId]
+            $pdo->beginTransaction();
+            $chat = $this->lockPollGroup($chatId);
+            if (!$chat) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.group_chat_not_found')], 404);
+            }
+            $account = $this->lockPollAccount($userId);
+            if (!$account) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.access_denied')], 403);
+            }
+            $isCurrentUserAdmin = $account->role === 'admin';
+            if (!$this->getGroupMember($chatId, $userId, true)) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.only_group_members_can_vote')], 403);
+            }
+            $poll = Database::query(
+                'SELECT status, expires_at > NOW() AS still_open FROM polls WHERE id = ? AND chat_id = ? FOR UPDATE',
+                [$pollId, $chatId]
+            )->fetch();
+            if (!$poll) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.poll_not_found')], 404);
+            }
+            if ($poll->status !== 'active' || !$poll->still_open) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.this_poll_is_closed')], 409);
+            }
+            $option = Database::query(
+                'SELECT id FROM poll_options WHERE id = ? AND poll_id = ? FOR UPDATE',
+                [$optionId, $pollId]
+            )->fetchColumn();
+            if (!$option) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.poll_option_not_found')], 404);
+            }
+            $vote = Database::query(
+                "INSERT INTO poll_votes (poll_id, poll_option_id, user_id)
+                 SELECT id, ?, ? FROM polls WHERE id = ? AND status = 'active' AND expires_at > NOW()",
+                [$optionId, $userId, $pollId]
             );
-        } catch (Throwable $e) {
+            if ($vote->rowCount() !== 1) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.this_poll_is_closed')], 409);
+            }
+            $pdo->commit();
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             if (stripos($e->getMessage(), 'uniq_poll_votes_poll_user') !== false) {
                 $this->json(['error' => \Causette\Localization\Locale::current()->text('response.you_have_already_voted_in_this_poll')], 409);
             }
@@ -1118,75 +1144,57 @@ class ChatController extends Controller {
         $pollId = (int)($_POST['poll_id'] ?? 0);
         $user = Auth::user();
         $userId = (int)$user->id;
-        $isCurrentUserAdmin = strtolower(trim((string)($user->role ?? 'user'))) === 'admin';
 
         if ($chatId <= 0 || $pollId <= 0) {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.invalid_payload')], 400);
         }
 
-        $chat = $this->supportsChatSoftDelete()
-            ? Database::query("SELECT id, type, created_by, deleted_at FROM chats WHERE id = ?", [$chatId])->fetch()
-            : Database::query("SELECT id, type, created_by FROM chats WHERE id = ?", [$chatId])->fetch();
-        if (!$chat || $this->chatIsSoftDeleted($chat) || !Chat::isGroupType($chat->type ?? null)) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.group_chat_not_found')], 404);
-        }
-
-        $member = $this->getGroupMember($chatId, $userId);
-        if (!$member && !$isCurrentUserAdmin) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.access_denied')], 403);
-        }
-
-        $poll = Database::query(
-            "SELECT id, creator_user_id, status FROM polls WHERE id = ? AND chat_id = ? LIMIT 1",
-            [$pollId, $chatId]
-        )->fetch();
-        if (!$poll) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.poll_not_found')], 404);
-        }
-
-        $canExpire = (int)($poll->creator_user_id ?? 0) === $userId
-            || $this->canModerateGroupMembers($chat, $userId, $isCurrentUserAdmin);
-        if (!$canExpire) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_the_creator_owner_moderator_or_admin_can_expire_this_poll')], 403);
-        }
-
-        if (strtolower((string)($poll->status ?? '')) === 'active') {
-            $pollResults = $this->buildPollResultsSummary((int)$poll->id);
-
-            Database::query(
-                "UPDATE polls
-                 SET status = 'expired',
-                     expired_at = COALESCE(expired_at, NOW()),
-                     expires_at = LEAST(expires_at, NOW())
-                 WHERE id = ?",
-                [$pollId]
-            );
-
-            $question = trim((string)Database::query(
-                "SELECT question FROM polls WHERE id = ? LIMIT 1",
-                [$pollId]
-            )->fetchColumn());
-
-            $summaryLines = [];
-            foreach ($pollResults as $row) {
-                $optionText = trim((string)($row->option_text ?? ''));
-                $voteCount = (int)($row->vote_count ?? 0);
-                if ($optionText === '') {
-                    continue;
-                }
-                $summaryLines[] = '• ' . $optionText . ' — ' . $voteCount . ' vote' . ($voteCount === 1 ? '' : 's');
+        $pdo = Database::getInstance();
+        try {
+            $pdo->beginTransaction();
+            $chat = $this->lockPollGroup($chatId);
+            if (!$chat) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.group_chat_not_found')], 404);
             }
-
-            $expiredBy = trim((string)($user->username ?? 'A moderator'));
-            $content = 'Poll expired by ' . $expiredBy;
-            if ($question !== '') {
-                $content .= ': ' . $question;
+            $account = $this->lockPollAccount($userId);
+            if (!$account) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.access_denied')], 403);
             }
-            if (!empty($summaryLines)) {
-                $content .= "\n" . implode("\n", $summaryLines);
+            $isCurrentUserAdmin = $account->role === 'admin';
+            $member = $this->getGroupMember($chatId, $userId, true);
+            if (!$member && !$isCurrentUserAdmin) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.access_denied')], 403);
             }
-
-            $this->appendSystemEvent($chatId, 'poll_expired', $content);
+            $poll = Database::query(
+                'SELECT creator_user_id, status, question FROM polls WHERE id = ? AND chat_id = ? FOR UPDATE',
+                [$pollId, $chatId]
+            )->fetch();
+            if (!$poll) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.poll_not_found')], 404);
+            }
+            if ((int)$poll->creator_user_id !== $userId && !$isCurrentUserAdmin
+                && !$this->isGroupOwner($chat, $userId) && !$this->isGroupModeratorByMember($member)) {
+                $pdo->rollBack();
+                $this->json(['error' => Locale::current()->text('response.only_the_creator_owner_moderator_or_admin_can_expire_this_poll')], 403);
+            }
+            if ($poll->status === 'active') {
+                Database::query(
+                    "UPDATE polls SET status = 'expired', expired_at = COALESCE(expired_at, NOW()),
+                     expires_at = LEAST(expires_at, NOW()) WHERE id = ?",
+                    [$pollId]
+                );
+                $this->appendPollClosure($chatId, $pollId, (string)$poll->question, (string)$user->username);
+            }
+            $pdo->commit();
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $this->json(['error' => Locale::current()->text('error.server_error_help')], 500);
         }
 
         $activePoll = Chat::getActivePollForChat($chatId, $userId);
@@ -1196,6 +1204,31 @@ class ChatController extends Controller {
             'success' => true,
             'active_poll' => $activePoll,
         ]);
+    }
+
+    private function appendPollClosure(int $chatId, int $pollId, string $question, string $username): void
+    {
+        $content = 'Poll expired by ' . trim($username);
+        $question = trim($question);
+        if ($question !== '') {
+            $content .= ': ' . $question;
+        }
+        foreach ($this->buildPollResultsSummary($pollId) as $row) {
+            $optionText = trim((string)$row->option_text);
+            if ($optionText !== '') {
+                $count = (int)$row->vote_count;
+                $content .= "\n• " . $optionText . ' — ' . $count . ' vote' . ($count === 1 ? '' : 's');
+            }
+        }
+        $this->appendSystemEvent($chatId, 'poll_expired', $content);
+    }
+
+    private function lockPollAccount(int $userId): object|false
+    {
+        return Database::query(
+            'SELECT role FROM users WHERE id = ? AND is_banned = 0 FOR UPDATE',
+            [$userId]
+        )->fetch();
     }
 
     public function markConversationUnread(): void
@@ -1264,8 +1297,7 @@ class ChatController extends Controller {
             $this->json(['error' => Locale::current()->text('ui.thread_unavailable')], 404);
             return;
         }
-        $windows = $this->threadMutationWindows($root);
-        $project = fn(object $row): array => $this->projectThreadReply($row, $root, $viewer, $windows);
+        $project = $this->threadReplyProjector($root, $viewer);
         $page = ThreadReplies::page($id, $before, $after, $reply, $project);
         if ($page === null) {
             $this->json(['error' => Locale::current()->text('ui.thread_unavailable')], 404);
@@ -1281,9 +1313,124 @@ class ChatController extends Controller {
             );
         }
         $this->json([
-            'root' => ThreadReplies::project($root), 'chat_id' => (int)$root->chat_id,
+            'root' => ThreadReplies::project($root) + ThreadReplies::authorProfile($root)
+                + $this->threadLinkPreview($root, $viewer),
+            'chat_id' => (int)$root->chat_id,
             'can_reply' => $canReply, 'following' => ThreadReplies::following($id, $userId),
+            'can_pin' => $this->canPinThreadReplies($root, $viewer),
+            'pinned_reply' => $this->richPinnedReply(ThreadReplies::pinned($id), $project, $userId),
+            'tracks_read' => Chat::isGroupType($root->type),
         ] + $page);
+    }
+
+    public function setThreadPin(array $params): void
+    {
+        Auth::requireAuth();
+        Auth::csrfValidate();
+        header('Cache-Control: private, no-store');
+        $positive = ['options' => ['min_range' => 1]];
+        $rootId = filter_var($params['message_id'] ?? null, FILTER_VALIDATE_INT, $positive);
+        $replyId = filter_var($_POST['reply_id'] ?? null, FILTER_VALIDATE_INT, $positive);
+        $pinned = $_POST['pinned'] ?? null;
+        $replace = $_POST['force_replace'] ?? '0';
+        $locale = Locale::current();
+        if ($rootId === false || $replyId === false || !in_array($pinned, ['0', '1'], true)
+            || !in_array($replace, ['0', '1'], true)) {
+            $this->json(['error' => $locale->text('response.invalid_payload')], 400);
+            return;
+        }
+
+        [$payload, $status] = $this->storeThreadPin($rootId, $replyId, Auth::user(), $pinned === '1', $replace === '1');
+        $this->json($payload, $status);
+    }
+
+    private function storeThreadPin(int $rootId, int $replyId, object $viewer, bool $pinned, bool $replace): array
+    {
+        $locale = Locale::current();
+        $userId = (int)$viewer->id;
+        $db = Database::getInstance();
+        $db->beginTransaction();
+        try {
+            // The thread's root lock also serializes reply deletion and competing pin requests.
+            $root = ThreadReplies::root($rootId, $userId, true);
+            if ($root === null) {
+                return [['error' => $locale->text('ui.thread_unavailable')], 404];
+            }
+            if (!$this->canPinThreadReplies($root, $viewer)) {
+                $key = $pinned ? 'response.only_group_owners_or_moderators_can_pin_messages'
+                    : 'response.only_group_owners_or_moderators_can_unpin_messages';
+                return [['error' => $locale->text($key)], 403];
+            }
+            $target = ThreadReplies::lockReply($rootId, $replyId);
+            if ($target === null || ($pinned && $target->deleted_at !== null)) {
+                return [['error' => $locale->text('ui.thread_unavailable')], 404];
+            }
+
+            $current = $pinned ? ThreadReplies::pinned($rootId) : null;
+            $needsConfirmation = $current !== null && (int)$current->id !== $replyId && !$replace;
+            if (!$pinned) {
+                ThreadReplies::unpin($rootId, $replyId);
+            } elseif (!$needsConfirmation) {
+                ThreadReplies::pin($rootId, $replyId);
+            }
+            $row = $needsConfirmation ? $current : ThreadReplies::pinned($rootId);
+            $payload = ['pinned_reply' => $this->richPinnedReply($row, $this->threadReplyProjector($root, $viewer), $userId)];
+            $db->commit();
+            return $needsConfirmation ? [$payload + ['requires_confirm' => true], 409] : [$payload, 200];
+        } finally {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+        }
+    }
+
+    private function canPinThreadReplies(object $root, object $viewer): bool
+    {
+        return !Chat::isGroupType($root->type)
+            || (int)$root->created_by === (int)$viewer->id
+            || strtolower(trim((string)$root->member_role)) === 'moderator'
+            || strtolower((string)($viewer->role ?? '')) === 'admin';
+    }
+
+    private function richPinnedReply(?object $row, callable $project, int $userId): ?array
+    {
+        return $row === null ? null : ThreadReplyMedia::enrich([$project($row)], $userId)[0];
+    }
+
+    public function markThreadRead(array $params): void
+    {
+        Auth::requireAuth();
+        Auth::csrfValidate();
+        $minimumId = ['options' => ['min_range' => 1]];
+        $rootId = filter_var($params['message_id'] ?? null, FILTER_VALIDATE_INT, $minimumId);
+        $replyId = filter_var($_POST['reply_id'] ?? null, FILTER_VALIDATE_INT, $minimumId);
+        if ($rootId === false || $replyId === false) {
+            $this->json(['error' => Locale::current()->text('response.invalid_payload')], 400);
+            return;
+        }
+
+        $userId = (int)Auth::user()->id;
+        $db = Database::getInstance();
+        $db->beginTransaction();
+        try {
+            $root = ThreadReplies::root($rootId, $userId, true);
+            $reply = $root && Chat::isGroupType($root->type) ? ThreadReplies::find($rootId, $replyId) : null;
+            if ($reply && $reply->deleted_at === null) {
+                ThreadReplies::markRead($rootId, $userId, $replyId);
+                ThreadReplies::attachSummaries([$root], $userId);
+                $db->commit();
+            }
+        } finally {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+        }
+
+        if (!$reply || $reply->deleted_at !== null) {
+            $this->json(['error' => Locale::current()->text('ui.thread_unavailable')], 404);
+            return;
+        }
+        $this->json(['success' => true, 'thread_unread' => $root->thread_unread]);
     }
 
     /** @return list<int>|null */
@@ -1331,6 +1478,9 @@ class ChatController extends Controller {
         }
 
         [$payload, $status] = $this->storeThreadReplyMutation($rootId, $replyId, Auth::user(), $operation, trim($raw));
+        if ($operation === 'edit' && $status === 200) {
+            $this->refreshThreadLinkPreview($rootId, $replyId, Auth::user(), $payload['reply']);
+        }
         if ($operation === 'delete' && $status === 200) {
             try {
                 Attachment::cleanupDeletedThreadReply($replyId);
@@ -1373,7 +1523,7 @@ class ChatController extends Controller {
             if (!$updated) {
                 return [['error' => $locale->text('ui.thread_unavailable')], 404];
             }
-            $payload = $this->projectThreadReply($updated, $root, $viewer, $windows);
+            $payload = ($this->threadReplyProjector($root, $viewer, $windows))($updated);
             $db->commit();
             return [['reply' => ThreadReplyMedia::enrich([$payload], (int)$viewer->id)[0]], 200];
         } finally {
@@ -1383,14 +1533,17 @@ class ChatController extends Controller {
         }
     }
 
-    private function projectThreadReply(object $row, object $root, object $viewer, ?array $windows = null): array
+    private function threadReplyProjector(object $root, object $viewer, ?array $windows = null): callable
     {
         $windows ??= $this->threadMutationWindows($root);
-        return ThreadReplies::project($row) + [
+        $saved = array_fill_keys(SavedMessages::replyIds((int)$viewer->id), true);
+        return fn(object $row): array => ThreadReplies::project($row) + ThreadReplies::authorProfile($row) + [
+            'quote' => ThreadReplies::quote($row),
+            'saved' => isset($saved[(int)$row->id]),
             'edited_at' => $row->edited_at,
             'can_edit' => $this->canMutateThreadReply($row, $viewer, $windows['edit']),
             'can_delete' => $this->canMutateThreadReply($row, $viewer, $windows['delete']),
-        ];
+        ] + $this->threadLinkPreview($row, $viewer);
     }
 
     private function threadMutationWindows(object $root): array
@@ -1439,11 +1592,14 @@ class ChatController extends Controller {
         $id = filter_var($params['message_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $key = $_POST['client_key'] ?? null;
         $raw = $_POST['content'] ?? null;
+        $quote = $_POST['quoted_reply_id'] ?? '';
+        $quotedReplyId = $quote === '' ? 0
+            : filter_var($quote, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
         $attachmentList = $_POST['attachment_ids'] ?? '';
         $attachments = is_string($attachmentList) && strlen($attachmentList) <= AttachmentBudget::MAX_PENDING_COUNT * 24
             && preg_match('/\A(?:[1-9][0-9]*(?:,[1-9][0-9]*)*)?\z/', $attachmentList)
             ? $this->parseAttachmentIds($attachmentList) : null;
-        if ($id === false || !is_string($raw) || strlen($raw) > ThreadReplies::MAX_LENGTH * 4
+        if ($id === false || $quotedReplyId === false || !is_string($raw) || strlen($raw) > ThreadReplies::MAX_LENGTH * 4
             || !mb_check_encoding($raw, 'UTF-8') || mb_strlen(trim($raw)) > ThreadReplies::MAX_LENGTH
             || $attachments === null || (trim($raw) === '' && $attachments === [])
             || !is_string($key) || !preg_match('/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/', $key)) {
@@ -1451,11 +1607,14 @@ class ChatController extends Controller {
             return;
         }
         $content = trim($raw);
-        $store = fn(): array => $this->storeThreadReply($id, $viewer, $key, $content, $attachments);
+        $store = fn(): array => $this->storeThreadReply($id, $viewer, $key, $content, $attachments, $quotedReplyId ?: null);
         $result = $attachments === [] ? $store()
             : AttachmentBudget::locked($store, [['error' => 'attachment_upload_busy'], 503]);
         [$payload, $status] = $result;
         if (isset($result[2])) {
+            if (LinkPreview::target($content) !== null) {
+                $this->refreshThreadLinkPreview($id, (int)$payload['reply']['id'], $viewer, $payload['reply']);
+            }
             $this->notifyThreadFollowers($result[2], (int)$viewer->id, (int)$payload['reply']['id']);
         }
         $this->json($payload, $status);
@@ -1468,7 +1627,7 @@ class ChatController extends Controller {
             : $this->canMessageInChat((int)$root->chat_id, $userId);
     }
 
-    private function storeThreadReply(int $id, object $viewer, string $key, string $content, array $attachments): array
+    private function storeThreadReply(int $id, object $viewer, string $key, string $content, array $attachments, ?int $quotedReplyId): array
     {
         $userId = (int)$viewer->id;
         $db = Database::getInstance();
@@ -1482,7 +1641,10 @@ class ChatController extends Controller {
             if (!$this->canReplyToThread($root, $userId)) {
                 return [['error' => $locale->text('response.access_denied')], 403];
             }
-            $stored = ThreadReplies::reply($id, $userId, $key, $content);
+            $stored = ThreadReplies::reply($id, $userId, $key, $content, $quotedReplyId);
+            if ($stored === false) {
+                return [['error' => $locale->text('ui.thread_unavailable')], 404];
+            }
             if ($stored === null) {
                 return [['error' => $locale->text('response.invalid_payload')], 409];
             }
@@ -1494,7 +1656,7 @@ class ChatController extends Controller {
                 return [['error' => 'attachment_unavailable'], 409];
             }
             $row = ThreadReplies::find($id, $replyId);
-            $reply = ThreadReplyMedia::enrich([$this->projectThreadReply($row, $root, $viewer)], $userId)[0];
+            $reply = ThreadReplyMedia::enrich([($this->threadReplyProjector($root, $viewer))($row)], $userId)[0];
             $db->commit();
             // Return the root for a new reply so provider delivery happens after the storage lock is released.
             return [['reply' => $reply], 200, $stored['created'] ? $root : null];
@@ -1708,6 +1870,9 @@ class ChatController extends Controller {
         }
 
         $response = ['success' => true, 'message_id' => $messageId];
+        if (LinkPreview::target($content) !== null) {
+            MessageLinkPreviews::populate($messageId, (int)$userId, $content);
+        }
         if (isset($draw['content'])) {
             $response['random_result'] = $rawContent;
         }
@@ -1956,10 +2121,11 @@ class ChatController extends Controller {
         Attachment::cleanupExpiredForChat($chatId);
 
         $lastSeenMessageId = $supportsLastSeen ? (int)($member->last_seen_message_id ?? 0) : 0;
+        $previewColumn = MessageLinkPreviews::supported() ? 'm.link_preview_data,' : '';
 
         try {
             $messages = Database::query(
-                "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at,
+                "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at, $previewColumn
                         m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name,
                         u.username, u.email AS user_email, u.user_number, u.avatar_filename, u.presence_status, u.last_active_at,
                         qu.username AS quoted_username, qu.user_number AS quoted_user_number, qm.bot_name AS quoted_bot_name
@@ -1978,7 +2144,7 @@ class ChatController extends Controller {
             }
 
             $messages = Database::query(
-                "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at,
+                "SELECT m.id, m.chat_id, m.user_id, m.content, m.created_at, $previewColumn
                         m.quoted_message_id, m.quoted_user_id, m.quoted_content, m.bot_name,
                         u.username, u.email AS user_email, u.user_number, u.presence_status, u.last_active_at,
                         qu.username AS quoted_username, qu.user_number AS quoted_user_number, qm.bot_name AS quoted_bot_name
@@ -1995,6 +2161,7 @@ class ChatController extends Controller {
 
         // Keep API responses chronological while querying the most recent window.
         $messages = array_reverse($messages);
+        MessageLinkPreviews::attach($messages);
 
         foreach ($messages as $message) {
             if (!empty($message->bot_name)) {
@@ -2505,24 +2672,40 @@ class ChatController extends Controller {
             $this->json(['error' => \Causette\Localization\Locale::current()->text('response.invalid_payload')], 400);
         }
 
-        $chat = Database::query(
-            "SELECT id, type, created_by, deleted_at FROM chats WHERE id = ?",
-            [$chatId]
-        )->fetch();
-        if (!$chat) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.chat_not_found')], 404);
+        $connection = Database::getInstance();
+        $connection->beginTransaction();
+        try {
+            $error = $this->archiveGroupUnderLock($chatId, $currentUserId, $isAdmin);
+            if ($error === null) {
+                $connection->commit();
+            }
+        } finally {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
         }
 
-        if ($this->chatIsSoftDeleted($chat)) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.chat_already_deleted')], 400);
+        if ($error !== null) {
+            [$key, $status] = $error;
+            $this->json(['error' => Locale::current()->text('response.' . $key)], $status);
+            return;
         }
+        $this->json(['success' => true, 'redirect' => '/']);
+    }
 
+    private function archiveGroupUnderLock(int $chatId, int $currentUserId, bool $isAdmin): ?array {
+        $chat = CallConversation::lock($chatId);
+        if ($chat === null) {
+            return ['chat_not_found', 404];
+        }
+        if (!CallConversation::isLive($chat)) {
+            return ['chat_already_deleted', 400];
+        }
         if (!Chat::isGroupType($chat->type ?? null)) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_group_chats_can_be_deleted')], 403);
+            return ['only_group_chats_can_be_deleted', 403];
         }
-
         if (!$this->canManageGroupSettings($chat, $currentUserId, $isAdmin)) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.only_the_group_owner_can_delete_this_group')], 403);
+            return ['only_the_group_owner_can_delete_this_group', 403];
         }
 
         $member = Database::query(
@@ -2530,7 +2713,7 @@ class ChatController extends Controller {
             [$chatId, $currentUserId]
         )->fetch();
         if (!$member) {
-            $this->json(['error' => \Causette\Localization\Locale::current()->text('response.access_denied')], 403);
+            return ['access_denied', 403];
         }
 
         if (Chat::supportsDeletedBy()) {
@@ -2545,38 +2728,22 @@ class ChatController extends Controller {
             );
         }
 
-        $this->json(['success' => true, 'redirect' => '/']);
+        CallConversation::retireActiveCalls($chatId);
+        return null;
     }
 
     public function deletePersonalByNumber($params) {
         Auth::requireAuth();
 
-        $chat = $this->findAccessiblePersonalChatByNumber((string)($params['chat_number'] ?? ''), (int)Auth::user()->id);
+        $chat = $this->findDeletablePersonalChatByNumber((string)($params['chat_number'] ?? ''), (int)Auth::user()->id);
         if (!$chat) {
             $this->redirect('/');
         }
 
         $chatNumberFormatted = User::formatUserNumber((string)$chat->chat_number);
-        $supportsChatTitle = $this->supportsChatTitle();
-        $chatTitle = Locale::current()->text('ui.personal_chat_number', ['number' => $chatNumberFormatted]);
-        $customTitle = $supportsChatTitle ? trim((string)($chat->title ?? '')) : '';
-        if ($customTitle !== '') {
-            $chatTitle = $customTitle;
-        } else {
-            $otherUsername = (string)Database::query(
-                "SELECT u.username
-                 FROM chat_members cm
-                 JOIN users u ON u.id = cm.user_id
-                 WHERE cm.chat_id = ? AND cm.user_id != ?
-                 ORDER BY cm.joined_at ASC
-                 LIMIT 1",
-                [(int)$chat->id, (int)Auth::user()->id]
-            )->fetchColumn();
-            $normalizedOtherUsername = trim($otherUsername);
-            if ($normalizedOtherUsername !== '') {
-                $chatTitle = $normalizedOtherUsername;
-            }
-        }
+        $customTitle = trim((string)($chat->title ?? ''));
+        $chatTitle = $customTitle !== '' ? $customTitle
+            : Locale::current()->text('ui.personal_chat_number', ['number' => $chatNumberFormatted]);
 
         $this->view('chat_delete_confirm', [
             'chat' => $chat,
@@ -2591,41 +2758,46 @@ class ChatController extends Controller {
         Auth::requireAuth();
         Auth::csrfValidate();
 
-        $chat = $this->findAccessiblePersonalChatByNumber((string)($params['chat_number'] ?? ''), (int)Auth::user()->id);
+        $chatNumber = (string)($params['chat_number'] ?? '');
+        $actorId = (int)Auth::user()->id;
+        $chat = $this->findDeletablePersonalChatByNumber($chatNumber, $actorId);
         if (!$chat) {
             $this->redirect('/');
         }
 
-        if (!Attachment::deleteChatWithFiles((int)$chat->id, static fn() => self::deleteChatRows((int)$chat->id))) {
-            $this->redirect('/c/' . User::formatUserNumber((string)$chat->chat_number) . '/delete?error=delete_failed');
+        $chatId = (int)$chat->id;
+        $deleted = Attachment::deleteChatWithFiles(
+            $chatId,
+            static fn() => self::deleteChatRows($chatId),
+            fn() => (int)($this->findDeletablePersonalChatByNumber($chatNumber, $actorId)?->id) === $chatId
+        );
+        if (!$deleted) {
+            $this->redirect('/c/' . $chatNumber . '/delete?error=delete_failed');
         }
         $this->redirect('/');
     }
 
-    private function findAccessiblePersonalChatByNumber(string $chatNumber, int $currentUserId) {
+    private function findDeletablePersonalChatByNumber(string $chatNumber, int $currentUserId): ?object {
         if (!preg_match('/^\d{4}-\d{4}-\d{4}-\d{4}$/', $chatNumber) || $currentUserId <= 0) {
             return null;
         }
 
         $rawChatNumber = str_replace('-', '', $chatNumber);
 
-        $chatSelect = $this->supportsChatSoftDelete()
-            ? "SELECT id, chat_number, type, title, deleted_at FROM chats WHERE chat_number = ? LIMIT 1"
-            : "SELECT id, chat_number, type, title FROM chats WHERE chat_number = ? LIMIT 1";
-        $chat = Database::query($chatSelect, [$rawChatNumber])->fetch();
-        if (!$chat || $this->chatIsSoftDeleted($chat) || Chat::isGroupType($chat->type ?? null)) {
-            return null;
-        }
-
-        $member = Database::query(
-            "SELECT id FROM chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1",
-            [(int)$chat->id, $currentUserId]
+        $liveChat = $this->supportsChatSoftDelete() ? ' AND c.deleted_at IS NULL' : '';
+        // Account deletion removes the peer's membership even when their messages are retained.
+        $chat = Database::query(
+            "SELECT c.id, c.chat_number, c.title
+             FROM chats c
+             JOIN chat_members viewer_membership ON viewer_membership.chat_id = c.id AND viewer_membership.user_id = ?
+             WHERE c.chat_number = ? AND c.type IN ('personal', 'dm')$liveChat
+               AND NOT EXISTS (
+                   SELECT 1 FROM chat_members peer WHERE peer.chat_id = c.id AND peer.user_id <> viewer_membership.user_id
+               )
+             LIMIT 1",
+            [$currentUserId, $rawChatNumber]
         )->fetch();
-        if (!$member) {
-            return null;
-        }
-
-        return $chat;
+        return $chat ?: null;
     }
 
     private function deleteEmptyChat(int $chatId): void {
@@ -3342,6 +3514,13 @@ class ChatController extends Controller {
             $this->json(['error' => $locale->text('response.access_denied')], 403);
         }
 
+        if (Chat::isGroupType($chat->type ?? null) && Chat::supportsPollTimeline() && Database::query(
+            'SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND poll_id IS NOT NULL',
+            [$messageId, $chatId]
+        )->fetchColumn()) {
+            $this->json(['error' => $locale->text('response.access_denied')], 403);
+        }
+
         $isEdit = $operation === 'edit';
         if ($this->messageIsQuoted($messageId, $chatId)) {
             $this->json(['error' => $locale->text($isEdit
@@ -3389,7 +3568,48 @@ class ChatController extends Controller {
             "UPDATE messages SET content = ?, edited_at = NOW() WHERE id = ?",
             [$encodedContent, $messageId]
         );
+        if ((int)$message->user_id === (int)Auth::user()->id) {
+            MessageLinkPreviews::populate($messageId, (int)$message->user_id, $encodedContent);
+        }
 
+        $this->json(['success' => true]);
+    }
+
+    private function threadLinkPreview(object $row, object $viewer): array
+    {
+        $preview = MessageLinkPreviews::show($row);
+        return $preview === null ? [] : [
+            'link_preview' => $preview,
+            'can_remove_link_preview' => (int)$row->user_id === (int)$viewer->id,
+        ];
+    }
+
+    private function refreshThreadLinkPreview(int $rootId, int $replyId, object $viewer, array &$reply): void
+    {
+        if (!MessageLinkPreviews::supported()) {
+            return;
+        }
+        MessageLinkPreviews::populate($replyId, (int)$viewer->id, $reply['content'], true);
+        $updated = ThreadReplies::find($rootId, $replyId);
+        if ($updated) {
+            unset($reply['link_preview'], $reply['can_remove_link_preview']);
+            $reply += $this->threadLinkPreview($updated, $viewer);
+        }
+    }
+
+    public function removeLinkPreview(array $params): void
+    {
+        $viewer = Auth::requireAuth();
+        Auth::csrfValidate();
+        $options = ['options' => ['min_range' => 1]];
+        $messageId = filter_var($params['message_id'] ?? null, FILTER_VALIDATE_INT, $options);
+        $replyId = isset($params['reply_id']) ? filter_var($params['reply_id'], FILTER_VALIDATE_INT, $options) : null;
+        if ($messageId === false || $replyId === false) {
+            $this->json(['error' => Locale::current()->text('response.invalid_payload')], 400);
+        }
+        if (!MessageLinkPreviews::dismiss($messageId, $replyId, (int)$viewer->id)) {
+            $this->json(['error' => Locale::current()->text('response.message_not_found')], 404);
+        }
         $this->json(['success' => true]);
     }
 

@@ -104,8 +104,9 @@ $failure = flash_get('error');
          data-uploading="<?= $tr('documents.uploading') ?>"
          aria-labelledby="documents-title">
     <header class="documents-header">
-        <h1 id="documents-title"><?= $tr('documents.title') ?></h1>
+        <h1 id="documents-title" data-tour-return tabindex="-1"><?= $tr('documents.title') ?></h1>
     </header>
+    <?php $tourName = 'documents'; require __DIR__ . '/partials/user-tour-invitation.php'; ?>
     <?php if (is_string($success) && isset($successes[$success])): ?>
         <p class="documents-feedback" role="status"><?= $tr($successes[$success]) ?></p>
     <?php endif; ?>
@@ -115,7 +116,7 @@ $failure = flash_get('error');
         <p class="documents-feedback" role="alert"><?= $tr($errorLabel) ?></p>
     <?php endif; ?>
     <details id="documents-upload" class="documents-upload"<?= is_string($failure) && str_starts_with($failure, 'attachment_') ? ' open' : '' ?>>
-        <summary><i class="fa-solid fa-plus" aria-hidden="true"></i> <?= $tr('documents.add') ?></summary>
+        <summary data-tour-stop="upload"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?= $tr('documents.add') ?></summary>
         <form id="documents-upload-form" method="post" enctype="multipart/form-data" action="<?= $escape(base_path('/documents/upload')) ?>">
             <input type="hidden" name="csrf_token" value="<?= $escape($csrf) ?>">
             <div class="documents-file-picker">
@@ -155,11 +156,11 @@ $failure = flash_get('error');
     <progress id="documents-upload-progress" hidden aria-label="<?= $tr('documents.uploading') ?>"></progress>
     <p id="documents-upload-status" class="documents-feedback" role="status"></p>
 
-    <nav class="documents-tabs" aria-label="<?= $tr('documents.scope') ?>">
+    <nav class="documents-tabs" data-tour-stop="file-lists" aria-label="<?= $tr('documents.scope') ?>">
         <a href="<?= $escape($documentsUrl($filterQuery)) ?>"<?= $showGroups ? '' : ' aria-current="page"' ?>><?= $tr('documents.shared') ?></a>
         <a href="<?= $escape($documentsUrl(['group' => 'all'] + $filterQuery)) ?>"<?= $showGroups ? ' aria-current="page"' : '' ?>><?= $tr('documents.groups') ?></a>
     </nav>
-    <form id="documents-filter-form" class="documents-filters" method="get" action="<?= $escape(base_path('/documents')) ?>">
+    <form id="documents-filter-form" data-tour-stop="file-search" class="documents-filters" method="get" action="<?= $escape(base_path('/documents')) ?>">
         <?php if ($showGroups): ?>
             <input type="hidden" name="group" value="<?= $escape($documentGroup) ?>">
         <?php elseif ($selectedFolder !== null): ?>
@@ -190,7 +191,7 @@ $failure = flash_get('error');
         <details class="documents-folder-create"<?= in_array($failure, [
             'documents_invalid_folder_name', 'documents_folder_exists', 'documents_folder_limit',
         ], true) ? ' open' : '' ?>>
-            <summary class="documents-button"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> <?= $tr('documents.new_folder') ?></summary>
+            <summary class="documents-button" data-tour-stop="folders"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> <?= $tr('documents.new_folder') ?></summary>
             <form method="post" action="<?= $escape(base_path('/documents/folder/create')) ?>">
                 <input type="hidden" name="csrf_token" value="<?= $escape($csrf) ?>">
                 <label for="documents-folder-name"><?= $tr('documents.folder_name') ?></label>

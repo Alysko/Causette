@@ -32,7 +32,10 @@ class UserController extends Controller {
         $canReactToPosts = (int)$profile->id === (int)$currentUserId;
         if ((int)$profile->id !== (int)$currentUserId) {
             $friendship = Database::query(
-                "SELECT user_id, friend_id, status FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?) LIMIT 1",
+                "SELECT user_id, friend_id, status, auto_by_user, auto_by_friend FROM friends
+                 WHERE ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))
+                    AND NOT (status = 'rejected' AND auto_excluded = 1)
+                 LIMIT 1",
                 [$currentUserId, $profile->id, $profile->id, $currentUserId]
             )->fetch();
             $friendshipStatus = $friendship->status ?? null;
@@ -40,8 +43,10 @@ class UserController extends Controller {
             if ($friendship) {
                 $friendshipDirection = ((int)$friendship->user_id === (int)$currentUserId) ? 'outgoing' : 'incoming';
                 if (($friendshipStatus ?? null) === 'accepted') {
-                    $chat = Chat::getOrCreatePersonalChat($currentUserId, $currentUserId, $profile->id);
-                    $personalChatNumber = User::formatUserNumber($chat->chat_number);
+                    $automatic = (int)$friendship->auto_by_user === 1 || (int)$friendship->auto_by_friend === 1;
+                    $chat = $automatic ? Chat::findPersonalChatBetween($currentUserId, $profile->id)
+                        : Chat::getOrCreatePersonalChat($currentUserId, $currentUserId, $profile->id);
+                    $personalChatNumber = $chat ? User::formatUserNumber($chat->chat_number) : null;
                     $isFavorite = (int)Database::query(
                         "SELECT COUNT(*) FROM friend_favorites WHERE user_id = ? AND favorite_user_id = ?",
                         [$currentUserId, $profile->id]
@@ -69,7 +74,8 @@ class UserController extends Controller {
             'currentPage' => $currentPage,
             'totalPages' => $totalPages,
             'totalPosts' => $totalPosts,
-            'canReactToPosts' => $canReactToPosts
+            'canReactToPosts' => $canReactToPosts,
+            'csrf' => $this->csrfToken()
         ]);
     }
 }

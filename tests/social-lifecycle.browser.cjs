@@ -221,14 +221,23 @@ async function checkInvitationsAndAdministration(browser, sender, unrelated, adm
     assert.equal((await admin.goto(origin + '/users')).status(), 200);
     assert.equal((await sender.goto(origin + '/users')).status(), 403);
     await sender.goto(origin + '/');
-    assert.equal((await action(admin, '/users/change-group', { user_id: 3, role: 'admin' })).role, 'admin');
-    assert.equal((await sender.goto(origin + '/users')).status(), 200);
-    await action(admin, '/users/change-group', { user_id: 3, role: 'user' });
-    assert.equal((await sender.goto(origin + '/users')).status(), 403);
-    await action(admin, '/users/ban', { user_id: 3, is_banned: 1 });
-    await sender.goto(origin + '/settings');
+    const roleAdmin = await signIn(browser, 'fixtureadmin', 'fixture-only-password');
+    assert.equal((await action(roleAdmin, '/users/change-group', { user_id: 3, role: 'admin' })).role, 'admin');
+    await sender.goto(origin + '/users');
     assert.equal(new URL(sender.url()).pathname, '/login');
-    await action(admin, '/users/ban', { user_id: 3, is_banned: 0 });
+    await secondSenderSession.goto(origin + '/settings');
+    assert.equal(new URL(secondSenderSession.url()).pathname, '/login');
+    const promotedSender = await signIn(browser, 'fixturesessions', socialPassword);
+    assert.equal((await promotedSender.goto(origin + '/users')).status(), 200);
+    await action(roleAdmin, '/users/change-group', { user_id: 3, role: 'user' });
+    await promotedSender.goto(origin + '/users');
+    assert.equal(new URL(promotedSender.url()).pathname, '/login');
+    const demotedSender = await signIn(browser, 'fixturesessions', socialPassword);
+    assert.equal((await demotedSender.goto(origin + '/users')).status(), 403);
+    await action(roleAdmin, '/users/ban', { user_id: 3, is_banned: 1 });
+    await demotedSender.goto(origin + '/settings');
+    assert.equal(new URL(demotedSender.url()).pathname, '/login');
+    await action(roleAdmin, '/users/ban', { user_id: 3, is_banned: 0 });
     console.log('Invitation ownership, report processing, administrator roles and session revocation on ban passed.');
 }
 
@@ -267,7 +276,8 @@ async function run() {
         await checkGroupLifecycle(sender, unrelated, recipient, admin);
         await checkAvatar(sender);
         await checkInvitationsAndAdministration(browser, sender, unrelated, admin);
-        await checkAccountDeletion(directChat, recipient, unrelated, admin);
+        const deletionAdmin = await signIn(browser, 'fixtureadmin', 'fixture-only-password');
+        await checkAccountDeletion(directChat, recipient, unrelated, deletionAdmin);
     } finally {
         await browser.close();
     }

@@ -7,6 +7,7 @@ let notificationRailHideTimer = null;
 let notificationHistoryOpenedEmpty = false;
 let applyNotificationHistoryLayout = () => {};
 let notificationRefresh = null;
+let notificationClear = null;
 const notificationReadsInFlight = new Set();
 
 function queuePendingPageToast(message, kind = 'info') {
@@ -1042,6 +1043,7 @@ function bindBrowserPermissionChecks() {
 }
 
 function fetchNotifications() {
+    if (notificationClear) return notificationClear.then(fetchNotifications);
     notificationRefresh ??= refreshNotificationHistory().finally(() => { notificationRefresh = null; });
     return notificationRefresh;
 }
@@ -1585,29 +1587,45 @@ async function clearCurrentChatMessageNotifications() {
 }
 
 
-async function clearAllNotifications() {
+function clearAllNotifications() {
+    if (notificationClear) return notificationClear;
+
     const btn = document.getElementById('notification-clear-all-btn');
     if (btn) btn.disabled = true;
 
+    notificationClear = clearNotificationHistory().finally(() => {
+        notificationClear = null;
+        if (btn) btn.disabled = false;
+    });
+    return notificationClear;
+}
+
+async function clearNotificationHistory() {
+    // Let an existing poll finish before clearing, and defer new polls until the clear settles.
+    if (notificationRefresh) await notificationRefresh.catch(() => {});
+
+    const firstNewToastId = toastHistoryNextId;
     try {
-        await postForm('/api/notifications/clear', {
+        const result = await postForm('/api/notifications/clear', {
             csrf_token: getCsrfToken()
         });
-    } catch (e) {
-        showToast(uiText('failed_to_clear_notifications'), 'error');
-        if (btn) btn.disabled = false;
+        // postForm also reports a successful HTTP status for a non-JSON response.
+        if (result?.success !== true || Object.hasOwn(result, 'raw')) {
+            throw new Error('Notification clear was not confirmed');
+        }
+    } catch {
+        showToast(uiText('failed_to_clear_notifications'), 'error', { excludeFromHistory: true });
         return;
     }
 
-    for (const toast of toastHistory) {
+    toastHistory = toastHistory.filter(toast => {
+        if (toast.id >= firstNewToastId) return true;
         clearActiveToastPopup(toast.id);
-    }
-    toastHistory = [];
+        return false;
+    });
     unreadNotificationCount = 0;
     updateNotificationCountInTitle(0);
     renderToastHistory();
-
-    if (btn) btn.disabled = false;
 }
 
 window.initWebPushNotifications = initWebPushNotifications;

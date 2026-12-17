@@ -9,6 +9,8 @@ use Chat;
 use Database;
 use User;
 
+require_once __DIR__ . '/MessageLinkPreviews.php';
+
 final class ThreadReplies
 {
     public const PAGE_SIZE = 40;
@@ -21,9 +23,11 @@ final class ThreadReplies
 
     public static function root(int $id, int $accountId, bool $lock = false): ?object
     {
+        $preview = MessageLinkPreviews::supported() ? 'root.link_preview_data, root.user_id,' : '';
         $root = Database::query(
-            'SELECT root.id, root.chat_id, root.content, root.created_at, root.bot_name,
-                    root_author.username, root_author.email, c.type, c.chat_number, cm.is_muted '
+            "SELECT root.id, root.chat_id, root.content, root.created_at, root.bot_name, $preview
+                    root_author.username, root_author.email, root_author.user_number, root_author.avatar_filename,
+                    c.type, c.chat_number, c.created_by, cm.is_muted, cm.role AS member_role "
                 . self::MEMBER_ROOTS_SQL . ' WHERE root.id = ?' . ($lock ? ' FOR UPDATE' : ''),
             [$accountId, $id],
         )->fetch();
@@ -89,6 +93,30 @@ final class ThreadReplies
         return $row ?: null;
     }
 
+    public static function lockReply(int $rootId, int $replyId): ?object
+    {
+        return Database::query('SELECT deleted_at FROM thread_replies WHERE root_id = ? AND id = ? FOR UPDATE',
+            [$rootId, $replyId])->fetch() ?: null;
+    }
+
+    public static function pinned(int $rootId): ?object
+    {
+        return Database::query(self::replySelect() . '
+            JOIN thread_reply_pins pin ON pin.root_id = r.root_id AND pin.reply_id = r.id
+            WHERE pin.root_id = ? AND r.deleted_at IS NULL', [$rootId])->fetch() ?: null;
+    }
+
+    public static function pin(int $rootId, int $replyId): void
+    {
+        Database::query('INSERT INTO thread_reply_pins (root_id, reply_id) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE reply_id = ?', [$rootId, $replyId, $replyId]);
+    }
+
+    public static function unpin(int $rootId, int $replyId): void
+    {
+        Database::query('DELETE FROM thread_reply_pins WHERE root_id = ? AND reply_id = ?', [$rootId, $replyId]);
+    }
+
     public static function hasAttachments(int $replyId): bool
     {
         return Database::query(
@@ -112,10 +140,12 @@ final class ThreadReplies
     public static function delete(int $replyId): void
     {
         // Keep the send key so a delayed retry cannot recreate a deleted reply.
+        $clearPreview = MessageLinkPreviews::supported() ? ', link_preview_data = NULL' : '';
         Database::query(
-            "UPDATE thread_replies SET content = '', deleted_at = NOW(), original_content_digest = NULL WHERE id = ?",
+            "UPDATE thread_replies SET content = '', deleted_at = NOW(), original_content_digest = NULL$clearPreview WHERE id = ?",
             [$replyId],
         );
+        Database::query('DELETE FROM thread_reply_pins WHERE reply_id = ?', [$replyId]);
     }
 
     /** @param list<object> $messages */
@@ -133,7 +163,47 @@ final class ThreadReplies
         }
     }
 
-    public static function reply(int $rootId, int $accountId, string $key, string $content): ?array
+    /** @param list<object> $messages */
+    public static function attachSummaries(array $messages, int $viewerId): void
+    {
+        if ($messages === []) {
+            return;
+        }
+        $ids = array_column($messages, 'id');
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        $rows = Database::query(
+            "SELECT root.id, COUNT(CASE WHEN r.deleted_at IS NULL THEN r.id END) AS reply_count,
+                c.type = 'group' AND (root.user_id = cm.user_id OR MAX(r.user_id = cm.user_id) = 1)
+                AND COALESCE(MAX(CASE WHEN r.deleted_at IS NULL AND r.user_id <> cm.user_id THEN r.id END), 0)
+                    > COALESCE(rs.last_read_reply_id, 0) AS has_unread " . self::MEMBER_ROOTS_SQL . "
+                LEFT JOIN thread_replies r ON r.root_id = root.id
+                LEFT JOIN thread_read_states rs ON rs.root_id = root.id AND rs.user_id = cm.user_id
+                WHERE root.id IN ($placeholders)
+                GROUP BY root.id, root.user_id, c.type, cm.user_id, rs.last_read_reply_id",
+            [$viewerId, ...$ids],
+        )->fetchAll(\PDO::FETCH_OBJ | \PDO::FETCH_UNIQUE);
+        foreach ($messages as $message) {
+            $summary = $rows[$message->id] ?? null;
+            $message->thread_replies = (int)($summary->reply_count ?? 0);
+            $message->thread_unread = (bool)($summary->has_unread ?? false);
+        }
+    }
+
+    public static function markRead(int $rootId, int $viewerId, int $through): void
+    {
+        // Keep the cursor if an acknowledged reply is later removed, and accept only IDs from this thread.
+        Database::query(
+            'INSERT INTO thread_read_states (root_id, user_id, last_read_reply_id)
+             SELECT root.id, cm.user_id, r.id ' . self::MEMBER_ROOTS_SQL . "
+             JOIN thread_replies r ON r.root_id = root.id AND r.id = ? AND r.deleted_at IS NULL
+             WHERE root.id = ? AND c.type = 'group'
+             ON DUPLICATE KEY UPDATE last_read_reply_id = GREATEST(last_read_reply_id, ?)",
+            [$viewerId, $through, $rootId, $through],
+        );
+    }
+
+    /** @return array|null|false A stored reply, null for a conflicting key, or false for an unavailable quote. */
+    public static function reply(int $rootId, int $accountId, string $key, string $content, ?int $quotedReplyId = null): array|null|false
     {
         $select = self::replySelect() . ' WHERE r.root_id = ? AND r.user_id = ? AND r.client_key = ?';
         $parameters = [$rootId, $accountId, $key];
@@ -142,10 +212,18 @@ final class ThreadReplies
             $matches = $row->original_content_digest !== null
                 ? hash_equals($row->original_content_digest, hash('sha256', $content))
                 : $row->content === $content;
-            return $row->deleted_at === null && $matches ? ['reply' => self::project($row), 'created' => false] : null;
+            $storedQuote = $row->quoted_reply_id === null ? null : (int)$row->quoted_reply_id;
+            return $row->deleted_at === null && $matches && $storedQuote === $quotedReplyId
+                ? ['reply' => self::project($row), 'created' => false] : null;
         }
-        Database::query('INSERT INTO thread_replies (root_id, user_id, client_key, content) VALUES (?, ?, ?, ?)',
-            [...$parameters, $content]);
+        if ($quotedReplyId !== null) {
+            $quote = self::lockReply($rootId, $quotedReplyId);
+            if ($quote === null || $quote->deleted_at !== null) {
+                return false;
+            }
+        }
+        Database::query('INSERT INTO thread_replies (root_id, user_id, client_key, content, quoted_reply_id) VALUES (?, ?, ?, ?, ?)',
+            [...$parameters, $content, $quotedReplyId]);
         return ['reply' => self::project(Database::query($select, $parameters)->fetch()), 'created' => true];
     }
 
@@ -235,9 +313,37 @@ final class ThreadReplies
         ];
     }
 
+    public static function authorProfile(object $row): array
+    {
+        $number = (string)($row->user_number ?? '');
+        $hasProfile = empty($row->bot_name) && !User::isDeletedRetainedEmail($row->email)
+            && preg_match('/\A[0-9]{16}\z/', $number) === 1;
+        return [
+            'user_number' => $hasProfile ? $number : null,
+            'avatar_url' => $hasProfile ? User::avatarUrl($row) : null,
+        ];
+    }
+
+    public static function quote(object $row): ?array
+    {
+        if ($row->quote_id === null) {
+            return null;
+        }
+        return [
+            'id' => (int)$row->quote_id,
+            'author' => User::decorateDeletedRetainedUsername($row->quote_username, $row->quote_email),
+            'content' => (string)$row->quote_content,
+        ];
+    }
+
     private static function replySelect(): string
     {
-        return 'SELECT r.id, r.user_id, r.content, r.created_at, r.edited_at, r.deleted_at, r.original_content_digest, u.username, u.email
-                FROM thread_replies r JOIN users u ON u.id = r.user_id';
+        $preview = MessageLinkPreviews::supported() ? 'r.link_preview_data,' : '';
+        return "SELECT r.id, r.user_id, r.content, r.created_at, r.edited_at, r.deleted_at, r.original_content_digest, $preview
+                       r.quoted_reply_id, u.username, u.email, u.user_number, u.avatar_filename,
+                       q.id AS quote_id, q.content AS quote_content, qu.username AS quote_username, qu.email AS quote_email
+                FROM thread_replies r JOIN users u ON u.id = r.user_id
+                LEFT JOIN thread_replies q ON q.id = r.quoted_reply_id AND q.root_id = r.root_id AND q.deleted_at IS NULL
+                LEFT JOIN users qu ON qu.id = q.user_id";
     }
 }

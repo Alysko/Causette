@@ -1,8 +1,11 @@
 // Extracted from app.js for feature-focused organization.
 
 let messageInteractionHandlersBound = false;
+let chatViewListeners = null;
+const chatViewActions = new Set();
 let openReactionPickerMessageId = 0;
 const renderedMessageTimelines = new WeakMap();
+const renderedPollCards = new WeakMap();
 const outgoingMessagePreviews = new WeakMap();
 const submittingMessageForms = new WeakSet();
 const uploadingAttachmentForms = new WeakMap();
@@ -18,10 +21,34 @@ let chatBannerRevision = 0;
 let emojiAnnotations = null;
 let emojiAnnotationsRequest = null;
 
+const REACTION_USAGE_LIMIT = 12;
+const REACTION_USAGE_DAY = 24 * 60 * 60 * 1000;
+const REACTION_USAGE_MAX_AGE = 30 * REACTION_USAGE_DAY;
+const REACTION_USAGE_MAX_BONUS = 3 * REACTION_USAGE_DAY;
+
 const PINNED_BANNER_MOBILE_BREAKPOINT_QUERY = '(max-width: 767.98px)';
 const MESSAGE_FORM_MOBILE_BREAKPOINT_QUERY = '(max-width: 639.98px)';
 const PINNED_BANNER_SCROLL_DELTA_PX = 6;
 const MESSAGE_FORM_SCROLL_DELTA_PX = 6;
+
+function addChatViewListener(target, type, listener) {
+    chatViewListeners ??= new AbortController();
+    target.addEventListener(type, listener, { signal: chatViewListeners.signal });
+}
+
+function setChatViewAction(name, action) {
+    chatViewActions.add(name);
+    window[name] = action;
+}
+
+function releaseChatViewBindings() {
+    // Document listeners and window actions outlive the conversation elements they capture.
+    messageInteractionHandlersBound = false;
+    chatViewListeners?.abort();
+    chatViewListeners = null;
+    for (const name of chatViewActions) delete window[name];
+    chatViewActions.clear();
+}
 
 function isPinnedBannerMobileViewport() {
     if (typeof window.matchMedia !== 'function') return false;
@@ -83,7 +110,7 @@ function bindPinnedBannerScrollBehavior(messagesBox) {
         pinnedBannerLastScrollTop = currentScrollTop;
     }, { passive: true });
 
-    window.addEventListener('resize', () => {
+    addChatViewListener(window, 'resize', () => {
         setPinnedBannerScrollVisibility(true);
     });
 }
@@ -162,7 +189,7 @@ function bindMessageFormScrollBehavior(messagesBox) {
         messageFormLastScrollTop = currentScrollTop;
     }, { passive: true });
 
-    window.addEventListener('resize', () => {
+    addChatViewListener(window, 'resize', () => {
         setMessageFormScrollVisibility(true);
     });
 }
@@ -469,7 +496,7 @@ function createMessageContent(content, mentionMap = null) {
     const mentionPattern = /@\[(\d{16})\|([a-z][a-z0-9]{3,31})\]/gi;
     let cursor = 0;
     for (const match of source.matchAll(mentionPattern)) {
-        appendPlainTextWithEmoji(container, source.slice(cursor, match.index));
+        appendLinkedMessageText(container, source.slice(cursor, match.index));
         cursor = match.index + match[0].length;
 
         const userNumber = match[1];
@@ -485,7 +512,7 @@ function createMessageContent(content, mentionMap = null) {
             container.append(username);
         }
     }
-    appendPlainTextWithEmoji(container, source.slice(cursor));
+    appendLinkedMessageText(container, source.slice(cursor));
     return container;
 }
 
@@ -600,15 +627,68 @@ function renderReactionBadgesMarkup(messageId, reactions) {
         .join('');
 
     if (!badges) return '';
-    return `<div class="flex flex-wrap items-center gap-1.5">${badges}</div>`;
+    return `<div class="message-reaction-list flex flex-wrap items-center gap-1.5">${badges}</div>`;
 }
 
 function renderReactionPickerMarkup(messageId) {
     return `<div class="hidden js-reaction-picker mb-2" data-reaction-picker-for="${Number(messageId)}"></div>`;
 }
 
+function reactionUsageKey() {
+    const account = window.CURRENT_USER_NUMBER;
+    return typeof account === 'string' && /^\d{16}$/.test(account)
+        ? `causette.reaction-usage.v1.${appPath('/')}:${account}` : '';
+}
+
+function readRecentReactionUsage(storageKey, now) {
+    if (!storageKey) return [];
+    try {
+        const stored = JSON.parse(window.localStorage.getItem(storageKey));
+        if (!Array.isArray(stored)) return [];
+        return stored.slice(0, REACTION_USAGE_LIMIT).filter(entry =>
+            openMojiByKey.has(entry?.code)
+            && Number.isSafeInteger(entry.usedAt)
+            && entry.usedAt <= now
+            && now - entry.usedAt < REACTION_USAGE_MAX_AGE
+            && Number.isSafeInteger(entry.priorityUntil)
+            && entry.priorityUntil >= entry.usedAt
+            && entry.priorityUntil - entry.usedAt <= REACTION_USAGE_MAX_BONUS
+        );
+    } catch {
+        return [];
+    }
+}
+
+function recordReactionUsage(code, storageKey) {
+    if (!storageKey) return;
+    initializeOpenMojiCatalog();
+    if (!openMojiByKey.has(code)) return;
+
+    const now = Date.now();
+    const recent = readRecentReactionUsage(storageKey, now);
+    const previous = recent.find(entry => entry.code === code && now - entry.usedAt < REACTION_USAGE_MAX_BONUS);
+    // Repeat use earns up to three days of extra priority, which wears off as newer reactions arrive.
+    const priorityUntil = previous
+        ? Math.min(Math.max(now, previous.priorityUntil) + REACTION_USAGE_DAY, now + REACTION_USAGE_MAX_BONUS)
+        : now;
+    const next = [{ code, usedAt: now, priorityUntil }, ...recent.filter(entry => entry.code !== code)]
+        .slice(0, REACTION_USAGE_LIMIT);
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+        // The default choices are available when browser storage is unavailable.
+    }
+}
+
+function commonReactionChoices(defaults) {
+    const recent = readRecentReactionUsage(reactionUsageKey(), Date.now());
+    recent.sort((left, right) => right.priorityUntil - left.priorityUntil);
+    return Array.from(new Set([...recent.map(entry => entry.code), ...defaults])).slice(0, defaults.length);
+}
+
 function showReactionPalette(picker, targetId, kind, selectReaction = null) {
-    if (!picker.firstElementChild) {
+    const adaptive = kind === 'message' || kind === 'thread';
+    if (adaptive || !picker.firstElementChild) {
         const palette = document.createElement('div');
         palette.className = 'reaction-palette';
 
@@ -626,7 +706,7 @@ function showReactionPalette(picker, targetId, kind, selectReaction = null) {
         search.className = 'w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-sm';
         search.placeholder = uiText('reaction_search');
         search.setAttribute('aria-label', search.placeholder);
-        let selectedCategory = 'all';
+        let selectedCategory = adaptive ? 'common' : 'all';
         const draw = () => {
             initializeOpenMojiCatalog();
             const query = search.value.trim();
@@ -634,14 +714,16 @@ function showReactionPalette(picker, targetId, kind, selectReaction = null) {
             const choices = query || selectedCategory === 'all'
                 ? findEmojiTypeaheadMatches(query).map(item => item.key)
                 : category.filter(code => openMojiByKey.has(code));
+            const displayedChoices = adaptive && !query && selectedCategory === 'common'
+                ? commonReactionChoices(choices) : choices;
             grid.replaceChildren();
-            if (choices.length === 0) {
+            if (displayedChoices.length === 0) {
                 const empty = document.createElement('p');
                 empty.className = 'col-span-full py-4 text-center text-xs text-zinc-400';
                 empty.textContent = uiText('no_emoji_found');
                 grid.appendChild(empty);
             }
-            for (const code of choices) {
+            for (const code of displayedChoices) {
                 const label = openMojiByKey.get(code)?.annotation || MESSAGE_REACTION_LABEL_BY_CODE.get(code)
                     || uiText('emoji_catalog_fallback', { code });
                 const button = document.createElement('button');
@@ -681,7 +763,7 @@ function showReactionPalette(picker, targetId, kind, selectReaction = null) {
             filter.type = 'button';
             filter.className = 'reaction-palette__filter';
             filter.textContent = uiText('reaction_group_' + category);
-            filter.setAttribute('aria-pressed', String(category === 'all'));
+            filter.setAttribute('aria-pressed', String(category === selectedCategory));
             filter.addEventListener('click', () => {
                 selectedCategory = category;
                 search.value = '';
@@ -699,7 +781,7 @@ function showReactionPalette(picker, targetId, kind, selectReaction = null) {
         draw();
         void loadEmojiAnnotations().then(loaded => { if (loaded && grid.isConnected) draw(); });
         palette.append(search, filters, grid);
-        picker.appendChild(palette);
+        picker.replaceChildren(palette);
     }
     picker.classList.remove('hidden');
 }
@@ -769,6 +851,7 @@ async function reactToMessage(messageId, reactionCode) {
         return;
     }
 
+    const storageKey = reactionUsageKey();
     const result = await postForm('/api/messages/react', {
         csrf_token: getCsrfToken(),
         message_id: String(safeMessageId),
@@ -780,6 +863,7 @@ async function reactToMessage(messageId, reactionCode) {
         return;
     }
 
+    if (result.action === 'set') recordReactionUsage(safeReactionCode, storageKey);
     closeAllReactionPickers();
     await pollMessages({ scrollMode: 'preserve' });
 }
@@ -829,7 +913,8 @@ function normalizePinnedMessage(pinnedMessage) {
         user_number: bannerText(pinnedMessage.user_number),
         created_at: bannerText(pinnedMessage.created_at),
         content: bannerText(pinnedMessage.content),
-        mention_map: normalizeMentionMap(pinnedMessage.mention_map || {})
+        mention_map: normalizeMentionMap(pinnedMessage.mention_map || {}),
+        poll: normalizeChatPoll(pinnedMessage.poll)
     };
 }
 
@@ -878,7 +963,18 @@ function renderPinnedMessageBanner(pinnedMessage) {
     timeNode.textContent = formatCompactMessageTimestamp(safePinnedMessage.created_at);
     contentNode.dataset.rawContent = safePinnedMessage.content;
     contentNode.dataset.mentionMap = JSON.stringify(safePinnedMessage.mention_map || {});
-    contentNode.replaceChildren(createMessageContent(safePinnedMessage.content, safePinnedMessage.mention_map));
+    if (safePinnedMessage.poll) {
+        let card = contentNode.firstElementChild;
+        if (!card?.matches('[data-chat-poll]')) {
+            card = document.createElement('div');
+            card.className = 'chat-poll-card';
+            card.dataset.chatPoll = '';
+            contentNode.replaceChildren(card);
+        }
+        renderPollCard(card, safePinnedMessage.poll);
+    } else {
+        contentNode.replaceChildren(createMessageContent(safePinnedMessage.content, safePinnedMessage.mention_map));
+    }
     if (typeof window.refreshUtcTimestamps === 'function') {
         window.refreshUtcTimestamps(timeNode);
     }
@@ -894,7 +990,7 @@ function renderPinnedMessageBanner(pinnedMessage) {
     }
 }
 
-function normalizeActivePoll(activePoll) {
+function normalizeChatPoll(activePoll) {
     if (!activePoll || typeof activePoll !== 'object') {
         return null;
     }
@@ -945,9 +1041,8 @@ function canCurrentUserCreatePoll() {
     return normalizeChatType(currentChat.type) === 'group' && currentChat.is_group_member === true;
 }
 
-function canCurrentUserExpirePoll(activePoll) {
-    const poll = normalizeActivePoll(activePoll);
-    if (!poll || poll.status !== 'active' || !currentChat) return false;
+function canCurrentUserExpirePoll(poll) {
+    if (poll.status !== 'active' || !currentChat) return false;
     if (poll.can_expire) return true;
 
     const myUserId = Number(currentUserId || 0);
@@ -967,42 +1062,49 @@ function canCurrentUserExpirePoll(activePoll) {
     return currentChat.is_group_moderator === true;
 }
 
-function renderActivePollBanner(activePoll) {
-    const banner = document.getElementById('active-poll-banner');
-    const questionNode = document.getElementById('active-poll-question');
-    const metaNode = document.getElementById('active-poll-meta');
-    const optionsNode = document.getElementById('active-poll-options');
-    const expireButton = document.getElementById('active-poll-expire');
-    if (!banner || !questionNode || !metaNode || !optionsNode) return;
+function renderPollCard(card, poll) {
+    const isActive = poll.status === 'active';
+    const canInteract = canCurrentUserCreatePoll() && !currentChat.viewing_history;
+    const canVote = canInteract && isActive && !poll.user_has_voted;
+    const canExpire = canInteract && canCurrentUserExpirePoll(poll);
+    const signature = JSON.stringify([poll, canVote, canExpire]);
+    if (renderedPollCards.get(card) === signature) return;
+    renderedPollCards.set(card, signature);
+    card.dataset.pollId = String(poll.id);
+    card.dataset.pollStatus = poll.status;
 
-    const poll = normalizeActivePoll(activePoll);
-    if (!poll) {
-        banner.classList.add('hidden');
-        banner.dataset.activePollId = '0';
-        questionNode.textContent = '';
-        metaNode.textContent = '';
-        optionsNode.replaceChildren();
-        if (expireButton) {
-            delete expireButton.dataset.pollId;
-            expireButton.classList.add('hidden');
-            expireButton.disabled = true;
-            expireButton.classList.add('opacity-50', 'cursor-not-allowed');
-        }
-        return;
+    const header = document.createElement('div');
+    header.className = 'chat-poll-header';
+    const status = document.createElement('span');
+    status.className = 'text-xs font-medium text-zinc-400';
+    status.textContent = chatLabel(isActive ? 'active_poll' : 'poll_expired');
+    header.appendChild(status);
+    if (canExpire) {
+        const expireButton = document.createElement('button');
+        const label = chatLabel('expire_poll');
+        expireButton.type = 'button';
+        expireButton.className = 'chat-poll-expire text-sm text-zinc-400 hover:text-zinc-200';
+        expireButton.dataset.pollExpire = '';
+        expireButton.setAttribute('aria-label', label);
+        expireButton.title = label;
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-clock';
+        icon.setAttribute('aria-hidden', 'true');
+        const caption = document.createElement('span');
+        caption.textContent = chatLabel('expire');
+        caption.className = 'hidden md:inline';
+        expireButton.append(icon, caption);
+        header.appendChild(expireButton);
     }
 
-    const isActive = poll.status === 'active';
-    const canVote = isActive && !poll.user_has_voted && canCurrentUserCreatePoll();
-    const canExpire = canCurrentUserExpirePoll(poll);
-
-    banner.classList.remove('hidden');
-    banner.dataset.activePollId = String(poll.id);
-
+    const questionNode = document.createElement('div');
+    questionNode.className = 'chat-poll-question';
     questionNode.textContent = poll.question;
 
     const language = window.CAUSETTE_CHAT_I18N?.language || 'en';
     const votePlural = new Intl.PluralRules(language);
     const voteNumber = new Intl.NumberFormat(language);
+    const votePercentage = new Intl.NumberFormat(language, { style: 'percent' });
     const voteLabel = (count) => {
         const parameters = { count: voteNumber.format(count) };
         return chatLabel('vote_count_' + votePlural.select(count), parameters)
@@ -1012,6 +1114,8 @@ function renderActivePollBanner(activePoll) {
     const expiryText = chatLabel(isActive ? 'poll_expires_at' : 'poll_expired_at', {
         time: formatCompactMessageTimestamp(expiryTime, { relative: false })
     });
+    const metaNode = document.createElement('div');
+    metaNode.className = 'chat-poll-meta mt-1 text-xs text-zinc-400';
     metaNode.textContent = chatLabel('poll_meta', {
         expiry: expiryText,
         votes: voteLabel(poll.total_votes),
@@ -1022,58 +1126,70 @@ function renderActivePollBanner(activePoll) {
         const button = document.createElement('button');
         const isSelected = option.id === poll.user_voted_option_id || option.selected_by_current_user;
         const votersTooltip = option.voters.length > 0 ? option.voters.join(', ') : chatLabel('no_votes');
-        const totalVotes = poll.total_votes;
-        const votePercent = totalVotes > 0 ? Math.min(100, (option.vote_count / totalVotes) * 100) : 0;
 
         button.type = 'button';
-        button.className = `w-full text-left border rounded-xl px-3 py-2 text-sm transition ${isSelected ? 'border-emerald-500/70 bg-emerald-500/10 text-zinc-100' : 'border-zinc-700 bg-zinc-800/80 text-zinc-200'} ${canVote ? 'hover:bg-zinc-700/80' : 'opacity-90'}`;
+        button.className = 'chat-poll-option';
         button.setAttribute('title', votersTooltip);
         button.setAttribute('aria-label', chatLabel('option_vote_label', {
             option: option.option_text,
             votes: voteLabel(option.vote_count)
         }));
         button.dataset.pollVoteOptionId = String(option.id);
-        button.dataset.pollId = String(poll.id);
+        if (isSelected) button.classList.add('chat-poll-option-selected');
         button.disabled = !canVote;
 
-        const left = document.createElement('span');
-        left.textContent = option.option_text;
-        const right = document.createElement('span');
-        right.className = 'text-xs text-zinc-400';
-        right.textContent = voteNumber.format(option.vote_count);
+        const label = document.createElement('span');
+        label.className = 'chat-poll-option-label';
+        label.textContent = option.option_text;
+        const count = document.createElement('span');
+        count.className = 'chat-poll-option-count';
+        count.textContent = voteNumber.format(option.vote_count);
+
+        const stats = document.createElement('span');
+        stats.className = 'chat-poll-option-stats';
+        stats.appendChild(count);
 
         const row = document.createElement('span');
-        row.className = 'flex items-center justify-between gap-3';
-        row.appendChild(left);
-        row.appendChild(right);
+        row.className = 'chat-poll-option-row';
+        row.append(label, stats);
         button.appendChild(row);
 
-        if (totalVotes > 0) {
-            const track = document.createElement('span');
-            track.className = 'mt-2 block w-full h-1.5 rounded-full bg-zinc-700/70 overflow-hidden';
+        if (poll.total_votes > 0) {
+            const fraction = Math.min(1, option.vote_count / poll.total_votes);
+            const share = document.createElement('span');
+            share.className = 'chat-poll-option-share';
+            share.textContent = votePercentage.format(fraction);
+            stats.appendChild(share);
 
-            const fill = document.createElement('span');
-            fill.className = isSelected
-                ? 'block h-full rounded-full bg-emerald-500/90'
-                : 'block h-full rounded-full bg-zinc-400/90';
-            fill.style.width = `${votePercent}%`;
-            fill.setAttribute('aria-hidden', 'true');
-
-            track.appendChild(fill);
-            button.appendChild(track);
+            const progress = document.createElement('progress');
+            progress.className = 'chat-poll-option-progress';
+            progress.max = 1;
+            progress.value = fraction;
+            progress.setAttribute('aria-hidden', 'true');
+            button.appendChild(progress);
         }
 
         return button;
     });
 
-    optionsNode.replaceChildren(...optionButtons);
+    const optionsNode = document.createElement('div');
+    optionsNode.className = 'chat-poll-options';
+    optionsNode.append(...optionButtons);
+    card.replaceChildren(header, questionNode, metaNode, optionsNode);
+}
 
-    if (expireButton) {
-        expireButton.classList.toggle('hidden', !canExpire);
-        expireButton.disabled = !canExpire;
-        expireButton.classList.toggle('opacity-50', !canExpire);
-        expireButton.classList.toggle('cursor-not-allowed', !canExpire);
-        expireButton.dataset.pollId = String(poll.id);
+function hydratePollCards(root) {
+    for (const card of root.querySelectorAll('[data-chat-poll][data-poll-payload]')) {
+        let data;
+        try {
+            data = JSON.parse(card.dataset.pollPayload);
+        } catch {
+            continue;
+        } finally {
+            delete card.dataset.pollPayload;
+        }
+        const poll = normalizeChatPoll(data);
+        if (poll) renderPollCard(card, poll);
     }
 }
 
@@ -1136,10 +1252,7 @@ async function createCurrentGroupPoll(form) {
         return false;
     }
 
-    const poll = normalizeActivePoll(result.active_poll);
-    chatBannerRevision++;
-    chat.active_poll = poll;
-    renderActivePollBanner(poll);
+    void pollMessages({ scrollMode: 'bottom' }).catch(() => {});
     return true;
 }
 
@@ -1160,10 +1273,7 @@ async function voteInActivePoll(pollId, optionId) {
         return;
     }
 
-    const poll = normalizeActivePoll(result.active_poll);
-    chatBannerRevision++;
-    chat.active_poll = poll;
-    renderActivePollBanner(poll);
+    await pollMessages({ forceRender: true });
 }
 
 async function expireActivePoll(pollId) {
@@ -1182,62 +1292,34 @@ async function expireActivePoll(pollId) {
         return;
     }
 
-    const poll = normalizeActivePoll(result.active_poll);
-    chatBannerRevision++;
-    chat.active_poll = poll;
-    renderActivePollBanner(poll);
+    await pollMessages({ forceRender: true });
 }
 
-function bindActivePollBannerActions() {
-    const banner = document.getElementById('active-poll-banner');
-    const optionsNode = document.getElementById('active-poll-options');
-    const expireButton = document.getElementById('active-poll-expire');
-    if (!banner || !optionsNode) return;
+function bindPollCardActions(chatView) {
+    const pending = new Set();
+    chatView.addEventListener('click', async (event) => {
+        const button = event.target.closest('button:is([data-poll-vote-option-id], [data-poll-expire])');
+        if (!button || button.disabled) return;
+        const card = button.closest('[data-chat-poll]');
+        const pollId = bannerInteger(card?.dataset.pollId);
+        if (!pollId || pending.has(pollId)) return;
 
-    if (optionsNode.dataset.bound !== '1') {
-        optionsNode.dataset.bound = '1';
-        optionsNode.addEventListener('click', (event) => {
-            const button = event.target.closest('[data-poll-vote-option-id]');
-            if (!(button instanceof HTMLElement)) return;
-            if (button.disabled) return;
+        const optionId = bannerInteger(button.dataset.pollVoteOptionId);
+        const expires = button.hasAttribute('data-poll-expire');
+        if (!expires && !optionId) return;
 
-            const pollId = Number(button.dataset.pollId || banner.dataset.activePollId || 0);
-            const optionId = Number(button.dataset.pollVoteOptionId || 0);
-            if (!Number.isFinite(pollId) || pollId <= 0 || !Number.isFinite(optionId) || optionId <= 0) {
-                return;
-            }
-
-            voteInActivePoll(pollId, optionId).catch(() => {
-                showToast(chatLabel('poll_vote_error'), 'error');
-            });
-        });
-    }
-
-    if (expireButton && expireButton.dataset.bound !== '1') {
-        expireButton.dataset.bound = '1';
-        expireButton.addEventListener('click', (event) => {
-            event.preventDefault();
-            if (expireButton.disabled) return;
-
-            const pollId = Number(expireButton.dataset.pollId || banner.dataset.activePollId || 0);
-            if (!Number.isFinite(pollId) || pollId <= 0) {
-                return;
-            }
-
-            expireButton.disabled = true;
-            expireActivePoll(pollId)
-                .catch(() => {
-                    showToast(chatLabel('poll_expire_error'), 'error');
-                })
-                .finally(() => {
-                    if (!expireButton.isConnected || currentChat?.active_poll?.id !== pollId) return;
-                    const canExpire = canCurrentUserExpirePoll(currentChat.active_poll);
-                    expireButton.disabled = !canExpire;
-                    expireButton.classList.toggle('opacity-50', !canExpire);
-                    expireButton.classList.toggle('cursor-not-allowed', !canExpire);
-                });
-        });
-    }
+        pending.add(pollId);
+        button.disabled = true;
+        try {
+            if (expires) await expireActivePoll(pollId);
+            else await voteInActivePoll(pollId, optionId);
+        } catch {
+            showToast(chatLabel(expires ? 'poll_expire_error' : 'poll_vote_error'), 'error');
+        } finally {
+            pending.delete(pollId);
+            if (button.isConnected) button.disabled = false;
+        }
+    });
 }
 
 function bindCreatePollModal() {
@@ -1358,13 +1440,13 @@ function bindCreatePollModal() {
         }
     });
 
-    window.openCreatePollModal = () => {
+    setChatViewAction('openCreatePollModal', () => {
         if (!canCurrentUserCreatePoll()) {
             showToast(chatLabel('poll_group_only'), 'error');
             return;
         }
         setOpenState(true);
-    };
+    });
 }
 
 async function unpinCurrentChatMessage() {
@@ -1485,7 +1567,7 @@ function bindPinReplaceModal() {
         closeModal();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         closeModal();
@@ -1511,7 +1593,7 @@ function bindPinReplaceModal() {
         }
     });
 
-    window.openPinReplaceModal = (messageId) => {
+    setChatViewAction('openPinReplaceModal', (messageId) => {
         pendingPinReplaceMessageId = Number(messageId || 0);
         if (!Number.isFinite(pendingPinReplaceMessageId) || pendingPinReplaceMessageId <= 0) {
             pendingPinReplaceMessageId = 0;
@@ -1519,7 +1601,7 @@ function bindPinReplaceModal() {
         }
 
         setOpenState(true);
-    };
+    });
 }
 
 async function pinMessageInCurrentChat(messageId, forceReplace = false) {
@@ -1564,17 +1646,14 @@ function bindMessageQuotesAndReactions() {
     messageInteractionHandlersBound = true;
     bindPinReplaceModal();
     bindPinnedMessageBannerActions();
-    bindActivePollBannerActions();
+    bindPollCardActions(document.getElementById('chat-view'));
     bindCreatePollModal();
 
     const initialPinnedMessage = normalizePinnedMessage(window.INITIAL_PINNED_MESSAGE || null);
-    const initialActivePoll = normalizeActivePoll(window.INITIAL_ACTIVE_POLL || null);
     if (currentChat) {
         currentChat.pinned_message = initialPinnedMessage;
-        currentChat.active_poll = initialActivePoll;
     }
     renderPinnedMessageBanner(initialPinnedMessage);
-    renderActivePollBanner(initialActivePoll);
     bindPinnedBannerScrollBehavior(messagesBox);
     bindMessageFormScrollBehavior(messagesBox);
 
@@ -1715,7 +1794,7 @@ function bindMessageQuotesAndReactions() {
         });
     }
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key === 'Escape') {
             closeAllReactionPickers();
         }
@@ -1864,6 +1943,26 @@ function insertTextAtCursor(input, text) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+function closeEmojiDrawer() {
+    const drawer = document.getElementById('emoji-drawer');
+    if (!drawer || drawer.classList.contains('hidden')) return;
+    drawer.classList.toggle('hidden', true);
+    document.getElementById('emoji-toggle')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('emoji-grid')?.replaceChildren();
+    clearEmojiPreview();
+}
+
+function clearEmojiPreview() {
+    const image = document.getElementById('emoji-preview-img');
+    const label = document.getElementById('emoji-preview-label');
+    image?.classList.add('hidden');
+    image?.removeAttribute('src');
+    if (label) {
+        label.classList.add('hidden');
+        label.textContent = '';
+    }
+}
+
 function bindEmojiDrawer() {
     const toggle = document.getElementById('emoji-toggle');
     const drawer = document.getElementById('emoji-drawer');
@@ -1892,43 +1991,35 @@ function bindEmojiDrawer() {
 
     const closeBtn = document.getElementById('emoji-drawer-close');
 
-    const setOpenState = (isOpen) => {
-        drawer.classList.toggle('hidden', !isOpen);
-        toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-        if (isOpen) {
-            renderGrid(findEmojiTypeaheadMatches(search.value));
-            search.focus();
-            void loadEmojiAnnotations().then((loaded) => {
-                if (loaded && grid.isConnected && !drawer.classList.contains('hidden')) {
-                    renderGrid(findEmojiTypeaheadMatches(search.value));
-                }
-            });
-        }
-    };
-
     toggle.addEventListener('click', (event) => {
         event.preventDefault();
-        const willOpen = drawer.classList.contains('hidden');
-        setOpenState(willOpen);
-        if (willOpen && attachmentsDrawer && attachmentsToggle) {
-            attachmentsDrawer.classList.add('hidden');
-            attachmentsToggle.setAttribute('aria-expanded', 'false');
-        }
-        if (!willOpen) {
+        if (!drawer.classList.contains('hidden')) {
+            closeEmojiDrawer();
             search.value = '';
+            return;
         }
+        drawer.classList.toggle('hidden', false);
+        toggle.setAttribute('aria-expanded', 'true');
+        setAttachmentsDrawerOpen(attachmentsDrawer, attachmentsToggle, false);
+        renderGrid(findEmojiTypeaheadMatches(search.value));
+        search.focus();
+        void loadEmojiAnnotations().then((loaded) => {
+            if (loaded && grid.isConnected && !drawer.classList.contains('hidden')) {
+                renderGrid(findEmojiTypeaheadMatches(search.value));
+            }
+        });
     });
 
     if (closeBtn) {
         closeBtn.addEventListener('click', (event) => {
             event.preventDefault();
-            setOpenState(false);
+            closeEmojiDrawer();
             search.value = '';
         });
     }
 
     search.addEventListener('input', () => {
-        renderGrid(findEmojiTypeaheadMatches(search.value));
+        if (!drawer.classList.contains('hidden')) renderGrid(findEmojiTypeaheadMatches(search.value));
     });
 
     grid.addEventListener('click', (event) => {
@@ -1941,7 +2032,7 @@ function bindEmojiDrawer() {
         insertTextAtCursor(input, emoji);
 
         if (isMessageFormMobileViewport()) {
-            setOpenState(false);
+            closeEmojiDrawer();
             search.value = '';
         }
     });
@@ -1962,27 +2053,16 @@ function bindEmojiDrawer() {
         }
     });
 
-    grid.addEventListener('mouseleave', () => {
-        if (previewImg) {
-            previewImg.classList.add('hidden');
-            previewImg.src = '';
-        }
-        if (previewLabel) {
-            previewLabel.classList.add('hidden');
-            previewLabel.textContent = '';
-        }
-    });
+    grid.addEventListener('mouseleave', clearEmojiPreview);
 
-    document.addEventListener('click', (event) => {
+    addChatViewListener(document, 'click', (event) => {
         if (drawer.classList.contains('hidden')) return;
         if (drawer.contains(event.target) || toggle.contains(event.target)) return;
-        setOpenState(false);
+        closeEmojiDrawer();
     });
 
-    document.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape') return;
-        if (drawer.classList.contains('hidden')) return;
-        setOpenState(false);
+    addChatViewListener(document, 'keydown', (event) => {
+        if (event.key === 'Escape') closeEmojiDrawer();
     });
 }
 
@@ -2172,9 +2252,6 @@ function bindAttachmentsDrawer() {
     const meter = document.getElementById('attachment-upload-meter');
     const status = document.getElementById('attachment-upload-status');
     const processingArt = document.getElementById('attachment-processing-art');
-    const emojiDrawer = document.getElementById('emoji-drawer');
-    const emojiToggle = document.getElementById('emoji-toggle');
-
     if (!chatView || !form || !toggle || !drawer || !input || !selectButton || !list) return;
 
     const setOpenState = (isOpen) => setAttachmentsDrawerOpen(drawer, toggle, isOpen);
@@ -2185,10 +2262,7 @@ function bindAttachmentsDrawer() {
         event.preventDefault();
         const willOpen = drawer.classList.contains('hidden');
         setOpenState(willOpen);
-        if (willOpen && emojiDrawer && emojiToggle) {
-            emojiDrawer.classList.add('hidden');
-            emojiToggle.setAttribute('aria-expanded', 'false');
-        }
+        if (willOpen) closeEmojiDrawer();
     });
 
     selectButton.addEventListener('click', (event) => {
@@ -2217,8 +2291,7 @@ function bindAttachmentsDrawer() {
         if (!files?.length || !canAcceptFiles(chat)) return;
 
         setOpenState(true);
-        emojiDrawer?.classList.add('hidden');
-        emojiToggle?.setAttribute('aria-expanded', 'false');
+        closeEmojiDrawer();
         displayAttachmentUploadError('');
         if (pendingAttachments.length + files.length > Number(input.dataset.maxCount)) {
             displayAttachmentUploadError(uiText('attachment_batch_too_large'));
@@ -2323,14 +2396,14 @@ function bindAttachmentsDrawer() {
         });
     });
 
-    document.addEventListener('click', (event) => {
+    addChatViewListener(document, 'click', (event) => {
         if (drawer.classList.contains('hidden')) return;
         if (drawer.contains(event.target) || toggle.contains(event.target)) return;
         if (pendingAttachments.length || uploadingAttachmentForms.has(form)) return;
         setOpenState(false);
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (drawer.classList.contains('hidden')) return;
         setOpenState(false);
@@ -2356,7 +2429,7 @@ function bindAttachmentLightbox() {
         overlay.classList.add('hidden');
     };
 
-    document.addEventListener('click', (event) => {
+    addChatViewListener(document, 'click', (event) => {
         const trigger = event.target.closest('.js-lightbox-trigger');
         if (!trigger) return;
 
@@ -2375,7 +2448,7 @@ function bindAttachmentLightbox() {
         closeOverlay();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key === 'Escape' && !overlay.classList.contains('hidden')) {
             closeOverlay();
         }
@@ -2395,29 +2468,6 @@ let sidebarMode = 'all';
 let sidebarModeInitialized = false;
 let sidebarIsDraggingCustom = false;
 let sidebarCustomContextChatNumber = '';
-
-function navigateWithFallback(url, options = {}) {
-    const targetUrl = appPath(String(url || '').trim());
-    if (!targetUrl) return;
-
-    if (typeof window.navigateApp === 'function') {
-        window.navigateApp(targetUrl, options).catch(() => {
-            window.location.href = targetUrl;
-        });
-        return;
-    }
-
-    window.location.href = targetUrl;
-}
-
-async function reloadCurrentView(options = {}) {
-    if (typeof window.reloadAppView === 'function') {
-        const success = await window.reloadAppView(options).catch(() => false);
-        if (success) return;
-    }
-
-    window.location.reload();
-}
 
 function normalizeSidebarMode(value) {
     const mode = String(value || '').trim().toLowerCase();
@@ -2582,21 +2632,10 @@ function buildSidebarChatNode(chat, options = {}) {
     const hasPersonalStatus = type === 'personal' && Boolean(chat.effective_status_label);
     const showFavoriteStar = sidebarCustomChatNumbers.includes(String(chat.chat_number));
     const sidebarTitle = getChatSidebarTitle(chat);
-    const rawMessage = decodeStoredMentionsToPlainText(chat.last_message || '');
-    const secondaryLine = (() => {
-        if (!rawMessage) return uiText('no_messages_yet');
-        const botName = bannerText(chat.last_message_bot_name);
-        if (botName) return `${uiText('bot_name', { name: botName })}: ${rawMessage}`;
-        const senderId = Number(chat.last_message_user_id || 0);
-        const prefix = senderId && senderId === Number(currentUserId || 0)
-            ? uiText('you')
-            : (chat.last_message_sender_username || '');
-        return prefix ? `${prefix}: ${rawMessage}` : rawMessage;
-    })();
 
     const item = document.createElement('a');
     item.href = appPath(`/c/${formatNumber(chat.chat_number)}`);
-    item.className = 'sidebar-chat-link block py-2 px-3 mb-1';
+    item.className = 'sidebar-chat-link flex items-center gap-2 font-medium';
     item.dataset.sidebarChatNumber = String(chat.chat_number || '');
     item.dataset.sidebarChatType = type;
 
@@ -2612,9 +2651,6 @@ function buildSidebarChatNode(chat, options = {}) {
         item.dataset.sidebarCustomItem = '1';
     }
 
-    const primaryLine = document.createElement('div');
-    primaryLine.className = 'font-medium flex items-center gap-2 min-w-0';
-
     const typeLabel = uiText(type === 'group' ? 'sidebar_group' : 'sidebar_direct');
     const typeIndicator = document.createElement('span');
     typeIndicator.className = 'sidebar-chat-type';
@@ -2626,12 +2662,12 @@ function buildSidebarChatNode(chat, options = {}) {
     accessibleType.className = 'sr-only';
     accessibleType.textContent = typeLabel;
     typeIndicator.append(typeIcon, accessibleType);
-    primaryLine.appendChild(typeIndicator);
+    item.appendChild(typeIndicator);
 
     const title = document.createElement('span');
     title.className = 'truncate';
     title.textContent = String(sidebarTitle);
-    primaryLine.appendChild(title);
+    item.appendChild(title);
 
     if (showFavoriteStar) {
         const star = document.createElement('i');
@@ -2639,58 +2675,40 @@ function buildSidebarChatNode(chat, options = {}) {
         star.title = uiText('favorite');
         star.setAttribute('role', 'img');
         star.setAttribute('aria-label', star.title);
-        primaryLine.appendChild(star);
+        item.appendChild(star);
     }
 
     if (hasPersonalStatus) {
         const statusDot = document.createElement('span');
         statusDot.className = `presence-dot inline-block w-2 h-2 rounded-full ${String(chat.effective_status_dot_class || 'bg-zinc-500')}`;
         statusDot.title = presenceLabel(chat.effective_status);
-        primaryLine.appendChild(statusDot);
+        item.appendChild(statusDot);
     }
 
     if (customMode) {
         const dragIcon = document.createElement('i');
         dragIcon.className = 'fa-solid fa-grip-vertical text-zinc-500 text-[10px]';
         dragIcon.title = uiText('drag_to_reorder');
-        primaryLine.appendChild(dragIcon);
+        item.appendChild(dragIcon);
     }
 
     if (unreadCount > 0) {
         const unreadBadge = document.createElement('span');
         unreadBadge.className = 'ml-auto min-w-[1.25rem] h-5 px-1 rounded-full bg-emerald-600 text-white text-xs inline-flex items-center justify-center';
         unreadBadge.textContent = String(formatCountBadgeValue(unreadCount));
-        primaryLine.appendChild(unreadBadge);
+        item.appendChild(unreadBadge);
     } else if (chat.manually_unread === true) {
         const unreadMarker = document.createElement('span');
         unreadMarker.className = 'ml-auto size-2 shrink-0 rounded-full bg-emerald-500';
         unreadMarker.setAttribute('role', 'img');
         unreadMarker.setAttribute('aria-label', uiText('conversation_marked_unread'));
-        primaryLine.appendChild(unreadMarker);
+        item.appendChild(unreadMarker);
     }
 
-    const secondary = document.createElement('div');
-    secondary.className = 'sidebar-chat-preview text-xs text-zinc-400 truncate';
-    secondary.textContent = String(secondaryLine);
-
-    item.appendChild(primaryLine);
-    item.appendChild(secondary);
     return item;
 }
 
 function getVisibleSidebarChats() {
-    if (sidebarMode === 'unread') {
-        return sidebarChatsCache.filter(isSidebarChatUnread);
-    }
-
-    if (sidebarMode === 'pm') {
-        return sidebarChatsCache.filter((chat) => normalizeChatType(chat.type) === 'personal');
-    }
-
-    if (sidebarMode === 'group') {
-        return sidebarChatsCache.filter((chat) => normalizeChatType(chat.type) === 'group');
-    }
-
     if (sidebarMode === 'custom') {
         const chatByNumber = new Map(sidebarChatsCache.map((chat) => [String(chat.chat_number || ''), chat]));
         return sidebarCustomChatNumbers
@@ -2698,7 +2716,9 @@ function getVisibleSidebarChats() {
             .filter(Boolean);
     }
 
-    return sidebarChatsCache;
+    const chats = sidebarMode === 'unread' ? sidebarChatsCache.filter(isSidebarChatUnread) : [...sidebarChatsCache];
+    const activity = chat => chat.last_activity_at || chat.last_message_at || chat.created_at || '';
+    return chats.sort((left, right) => activity(right).localeCompare(activity(left)));
 }
 
 function updateSidebarModeButtons() {
@@ -2744,22 +2764,11 @@ function clearSidebarDragIndicators() {
     });
 }
 
-function renderSidebarList() {
-    const { list, modeToggle } = getSidebarElements();
-    if (!list) return;
-    updateSidebarCustomCount();
-    updateSidebarModeButtons();
-
-    let chats = getVisibleSidebarChats();
-    const groupUnread = sidebarMode === 'all' && document.documentElement?.dataset?.unreadGrouping === 'separate';
-    const unread = groupUnread ? chats.filter(isSidebarChatUnread) : [];
-    if (unread.length) chats = [...unread, ...chats.filter(chat => !isSidebarChatUnread(chat))];
-    const signature = JSON.stringify([sidebarMode, sidebarCustomChatNumbers, groupUnread, chats]);
-    if (signature === sidebarRenderSignature) return;
-
-    const focusedChatNumber = list.contains(document.activeElement)
-        ? document.activeElement.dataset.sidebarChatNumber
-        : '';
+function buildSidebarSectionNodes(chats, separateUnread) {
+    const unread = separateUnread ? chats.filter(isSidebarChatUnread) : [];
+    if (unread.length) {
+        chats = [...unread, ...chats.filter(chat => !isSidebarChatUnread(chat))];
+    }
     const options = { customMode: sidebarMode === 'custom' };
     const nodes = chats.map((chat) => buildSidebarChatNode(chat, options));
     if (unread.length > 0) {
@@ -2787,10 +2796,37 @@ function renderSidebarList() {
         }
         nodes.push(empty);
     }
-    list.replaceChildren(...nodes);
+    return nodes;
+}
+
+function renderSidebarList() {
+    const { list, modeToggle } = getSidebarElements();
+    if (!list) return;
+    updateSidebarCustomCount();
+    updateSidebarModeButtons();
+
+    const chats = getVisibleSidebarChats();
+    const separateUnread = sidebarMode === 'all' && document.documentElement?.dataset?.unreadGrouping === 'separate';
+    const signature = JSON.stringify([sidebarMode, sidebarCustomChatNumbers, separateUnread, chats]);
+    if (signature === sidebarRenderSignature) return;
+
+    const focusedChatNumber = list.contains(document.activeElement)
+        ? document.activeElement.dataset.sidebarChatNumber
+        : '';
+    const filterType = sidebarMode === 'group' ? 'group' : sidebarMode === 'pm' ? 'personal' : '';
+    let focusedChat;
+    for (const section of list.querySelectorAll('[data-sidebar-chat-section]')) {
+        const type = section.dataset.sidebarChatSection;
+        section.hidden = Boolean(filterType && filterType !== type);
+        const sectionChats = chats.filter(chat => normalizeChatType(chat.type) === type);
+        const nodes = section.hidden ? [] : buildSidebarSectionNodes(sectionChats, separateUnread);
+        section.querySelector('[data-sidebar-chat-items]').replaceChildren(...nodes);
+        if (focusedChatNumber && !focusedChat) {
+            focusedChat = nodes.find(node => node.dataset.sidebarChatNumber === focusedChatNumber);
+        }
+    }
     sidebarRenderSignature = signature;
     if (focusedChatNumber) {
-        const focusedChat = nodes.find(node => node.dataset.sidebarChatNumber === focusedChatNumber);
         const focusTarget = focusedChat ?? modeToggle?.querySelector('[aria-pressed="true"]');
         focusTarget?.focus({ preventScroll: true });
     }
@@ -2813,6 +2849,9 @@ async function toggleSavedMessage(button) {
         if (result.saved) ids.add(id);
         else ids.delete(id);
         window.CAUSETTE_SAVED_MESSAGES = [...ids];
+        const sidebarIcon = document.querySelector('#open-saved-messages .fa-bookmark');
+        sidebarIcon?.classList.toggle('fa-solid', ids.size > 0);
+        sidebarIcon?.classList.toggle('fa-regular', ids.size === 0);
         const visible = document.querySelector(`[data-app-action="toggle-saved-message"][data-message-key="${id}"]`);
         if (visible) {
             visible.setAttribute('aria-pressed', String(result.saved));
@@ -2858,7 +2897,14 @@ function bindConversationSwitcher() {
     const input = document.getElementById('chat-switcher-input');
     const results = document.getElementById('chat-switcher-results');
     const empty = document.getElementById('chat-switcher-empty');
+    const heading = document.getElementById('chat-switcher-label');
+    const modes = dialog.querySelector('.sidebar-search-modes');
+    const modeButtons = modes.querySelectorAll('[data-search-mode]');
+    const panels = Array.from(dialog.querySelectorAll('[data-search-panel]'));
+    const savedDialog = document.getElementById('saved-messages-dialog');
+    const savedResults = savedDialog.querySelector('[data-search-results]');
     const normalize = (value) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase(uiLanguage());
+    bindSearchForms(dialog);
 
     function renderChoices() {
         const query = normalize(input.value.trim());
@@ -2877,32 +2923,68 @@ function bindConversationSwitcher() {
         }));
     }
 
-    function open() {
-        if (!dialog.open) {
-            input.value = '';
-            renderChoices();
-            dialog.showModal();
+    function selectMode(mode) {
+        for (const panel of panels) panel.hidden = panel.dataset.searchPanel !== mode;
+        for (const button of modeButtons) {
+            button.setAttribute('aria-pressed', String(button.dataset.searchMode === mode));
         }
-        input.focus();
+        if (mode === 'conversations') renderChoices();
+        return panels.find(panel => !panel.hidden).querySelector('input');
     }
 
-    document.getElementById('open-chat-switcher').addEventListener('click', open);
-    document.getElementById('close-chat-switcher').addEventListener('click', () => dialog.close());
+    function open(newPrivateMessage = false) {
+        if (dialog.open) {
+            dialog.querySelector('[data-search-panel]:not([hidden]) input')?.focus();
+            return;
+        }
+        heading.textContent = newPrivateMessage ? dialog.dataset.pmTitle : dialog.dataset.searchTitle;
+        modes.hidden = newPrivateMessage;
+        clearSearchResults(dialog);
+        input.value = '';
+        dialog.querySelector('[data-search-panel="users"] input').value = '';
+        const activeInput = selectMode(newPrivateMessage ? 'users' : 'conversations');
+        dialog.showModal();
+        activeInput.focus();
+    }
+
+    document.getElementById('open-chat-switcher').addEventListener('click', () => open());
+    document.getElementById('open-new-pm').addEventListener('click', () => open(true));
+    document.getElementById('open-saved-messages').addEventListener('click', () => {
+        savedDialog.showModal();
+        searchMessagesPage('', 1, true, savedResults);
+    });
+    for (const button of modeButtons) {
+        button.addEventListener('click', () => selectMode(button.dataset.searchMode).focus());
+    }
+    const dialogs = [dialog, savedDialog];
+    registerRouteLifecycleHook('before', () => {
+        for (const modal of dialogs) {
+            if (modal.open) modal.close();
+        }
+    });
+    for (const modal of dialogs) {
+        modal.addEventListener('close', () => {
+            if (!modal.open) clearSearchResults(modal);
+        });
+        modal.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            modal.close();
+        });
+        modal.addEventListener('click', event => {
+            if (event.target.closest('a[href]') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                modal.close();
+            }
+        });
+    }
     document.getElementById('chat-switcher-form').addEventListener('submit', event => {
         event.preventDefault();
         results.querySelector('a')?.click();
     });
     input.addEventListener('input', renderChoices);
-    results.addEventListener('click', event => {
-        if (event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.close();
-    });
     dialog.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            dialog.close();
-            return;
-        }
+        if (input.closest('[hidden]') || (event.target !== input && !results.contains(event.target))) return;
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         const links = Array.from(results.querySelectorAll('a'));
         if (!links.length) return;
@@ -3025,6 +3107,7 @@ async function reorderCustomSidebarChats(draggedChatNumber, targetChatNumber) {
     const dragged = String(draggedChatNumber || '').trim();
     const target = String(targetChatNumber || '').trim();
     if (!dragged || !target || dragged === target) return;
+    if (normalizeChatType(getChatByNumber(dragged)?.type) !== normalizeChatType(getChatByNumber(target)?.type)) return;
 
     const current = [...sidebarCustomChatNumbers];
     const fromIndex = current.indexOf(dragged);
@@ -3206,6 +3289,7 @@ function bindSidebarControls() {
     if (!modeToggle || !list) return;
     if (modeToggle.dataset.bound === '1') return;
     modeToggle.dataset.bound = '1';
+    let draggedType = '';
 
     modeToggle.addEventListener('click', (event) => {
         const button = event.target.closest('[data-chat-sidebar-mode]');
@@ -3270,6 +3354,7 @@ function bindSidebarControls() {
         if (!chatNumber) return;
 
         sidebarIsDraggingCustom = true;
+        draggedType = target.dataset.sidebarChatType;
         target.classList.add('opacity-60');
         event.dataTransfer?.setData('text/plain', chatNumber);
         if (event.dataTransfer) {
@@ -3279,11 +3364,10 @@ function bindSidebarControls() {
 
     list.addEventListener('dragover', (event) => {
         if (sidebarMode !== 'custom') return;
-        event.preventDefault();
-
-        const target = event.target.closest('[data-sidebar-custom-item]');
-        if (!(target instanceof HTMLElement)) return;
         clearSidebarDragIndicators();
+        const target = event.target.closest('[data-sidebar-custom-item]');
+        if (!(target instanceof HTMLElement) || target.dataset.sidebarChatType !== draggedType) return;
+        event.preventDefault();
         target.classList.add('ring-1', 'ring-emerald-500/60');
     });
 
@@ -3311,6 +3395,7 @@ function bindSidebarControls() {
 
     list.addEventListener('dragend', (event) => {
         sidebarIsDraggingCustom = false;
+        draggedType = '';
         clearSidebarDragIndicators();
         const target = event.target.closest?.('[data-sidebar-custom-item]');
         if (target instanceof HTMLElement) {
@@ -3571,14 +3656,14 @@ function bindAddUserModal() {
         closeModal();
     });
 
-    document.addEventListener('click', (event) => {
+    addChatViewListener(document, 'click', (event) => {
         if (!typeahead || typeahead.classList.contains('hidden')) return;
         if (!input.contains(event.target) && !typeahead.contains(event.target)) {
             hideTypeahead();
         }
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         if (typeahead && !typeahead.classList.contains('hidden')) {
@@ -3604,7 +3689,7 @@ function bindAddUserModal() {
         }
     });
 
-    window.openAddUserModal = () => setOpenState(true);
+    setChatViewAction('openAddUserModal', () => setOpenState(true));
 }
 
 async function removeGroupMember(userId, username) {
@@ -3966,7 +4051,7 @@ function bindTakeOwnershipModal() {
         closeModal();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         closeModal();
@@ -3988,7 +4073,7 @@ function bindTakeOwnershipModal() {
         }
     });
 
-    window.openTakeOwnershipModal = () => setOpenState(true);
+    setChatViewAction('openTakeOwnershipModal', () => setOpenState(true));
 }
 
 function bindLeaveGroupModal() {
@@ -4051,7 +4136,7 @@ function bindLeaveGroupModal() {
         closeModal();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         closeModal();
@@ -4073,7 +4158,7 @@ function bindLeaveGroupModal() {
         }
     });
 
-    window.openLeaveGroupModal = () => setOpenState(true);
+    setChatViewAction('openLeaveGroupModal', () => setOpenState(true));
 }
 
 function bindDeleteGroupModal() {
@@ -4105,7 +4190,7 @@ function bindDeleteGroupModal() {
         closeModal();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         closeModal();
@@ -4126,7 +4211,7 @@ function bindDeleteGroupModal() {
         }
     });
 
-    window.openDeleteGroupModal = () => setOpenState(true);
+    setChatViewAction('openDeleteGroupModal', () => setOpenState(true));
 }
 
 async function renameCurrentChat() {
@@ -4204,7 +4289,7 @@ function bindRenameChatModal() {
         closeModal();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (modal.classList.contains('hidden')) return;
         closeModal();
@@ -4233,7 +4318,7 @@ function bindRenameChatModal() {
         }
     });
 
-    window.openRenameChatModal = (options = {}) => setOpenState(true, options);
+    setChatViewAction('openRenameChatModal', (options = {}) => setOpenState(true, options));
 }
 
 const backgroundMessagePolls = new WeakSet();
@@ -4402,7 +4487,6 @@ async function pollMessages(options = {}) {
     lastAppliedMessageRefresh = sequence;
     const typingUsers = Array.isArray(data.typing_users) ? data.typing_users : [];
     const pinnedMessage = normalizePinnedMessage(data.pinned_message);
-    const activePoll = normalizeActivePoll(data.active_poll);
     if (currentChat && data.group_edit_window !== undefined) {
         currentChat.group_edit_window = String(data.group_edit_window || 'never');
     }
@@ -4430,12 +4514,10 @@ async function pollMessages(options = {}) {
     }
 
     renderTypingIndicator(typingUsers);
-    // A refresh already in flight may predate a successful pin or poll action.
+    // A refresh already in flight may predate a successful pin action.
     if (bannerRevision === chatBannerRevision) {
         chat.pinned_message = pinnedMessage;
-        chat.active_poll = activePoll;
         renderPinnedMessageBanner(pinnedMessage);
-        renderActivePollBanner(activePoll);
     }
     refreshChatCallStatusBar();
 
@@ -4501,6 +4583,10 @@ function buildMessagesSignature(messages) {
             mentionMapFingerprint,
             attachmentFingerprint,
             reactionFingerprint,
+            JSON.stringify(msg?.poll ?? null),
+            JSON.stringify(msg?.link_preview ?? null),
+            Number(msg?.thread_replies || 0),
+            msg?.thread_unread === true,
             editedAt
         ].join('|');
     }).join('\n');
@@ -4717,7 +4803,6 @@ function setChatComposerEnabled(enabled, restrictionReason = '') {
     const emojiToggle = document.getElementById('emoji-toggle');
     const notice = document.getElementById('message-disabled-notice');
     const attachmentsDrawer = document.getElementById('attachments-drawer');
-    const emojiDrawer = document.getElementById('emoji-drawer');
 
     if (controls) {
         controls.classList.toggle('hidden', !isEnabled);
@@ -4740,8 +4825,7 @@ function setChatComposerEnabled(enabled, restrictionReason = '') {
     if (!isEnabled) {
         attachmentsDrawer?.classList.add('hidden');
         attachmentsToggle?.setAttribute('aria-expanded', 'false');
-        emojiDrawer?.classList.add('hidden');
-        emojiToggle?.setAttribute('aria-expanded', 'false');
+        closeEmojiDrawer();
     }
 }
 
@@ -4853,6 +4937,7 @@ function applyInitialChatScrollPosition() {
     const chatView = document.getElementById('chat-view');
     const box = document.getElementById('messages');
     if (!chatView || !box) return;
+    hydratePollCards(chatView);
 
     const urlParams = new URLSearchParams(window.location.search);
     const targetMsgId = Number(urlParams.get('msg') || 0);
@@ -4963,6 +5048,21 @@ function renderTimelineTimestamp(timestamp, previous) {
     return `<span class="text-zinc-500" data-timeline-time data-utc="${utc}" data-previous-utc="${escapeHtml(previous)}" title="${utc}"${label === '' ? ' hidden' : ''}>${escapeHtml(label)}</span>`;
 }
 
+function threadBadgeLabel(count, unread) {
+    return uiText(unread ? 'thread_reply_count_unread' : 'thread_reply_count', {count});
+}
+
+function updateThreadBadgeUnread(rootId, unread) {
+    const badge = document.querySelector(`#messages .message-thread-badge[data-thread-id="${Number(rootId)}"]`);
+    if (!badge) return;
+    const count = Number(badge.querySelector('span')?.textContent);
+    if (!count) return;
+    const label = threadBadgeLabel(count, unread);
+    badge.dataset.threadUnread = String(unread);
+    badge.title = label;
+    badge.setAttribute('aria-label', label);
+}
+
 function renderChatMessage(msg, { isNewGroup, earlierTimelineTimestamp, showStatus = false, pending = false }) {
     const messageId = Number(msg.id || 0);
     const messageUserId = Number(msg.user_id);
@@ -4983,6 +5083,10 @@ function renderChatMessage(msg, { isNewGroup, earlierTimelineTimestamp, showStat
     const statusDotClass = String(msg?.effective_status_dot_class || 'bg-zinc-500');
     const mentionMap = normalizeMentionMap(msg?.mention_map || {});
     const mentionMapJson = escapeHtml(JSON.stringify(mentionMap));
+    const poll = normalizeChatPoll(msg.poll);
+    const messageContent = poll
+        ? `<div class="chat-poll-card" data-chat-poll data-poll-payload="${escapeHtml(JSON.stringify(poll))}"></div>`
+        : `<div class="message-text text-zinc-200 js-message-content" data-raw-content="${escapeHtml(msg.content)}" data-mention-map="${mentionMapJson}">${renderMessageContent(msg.content, mentionMap)}</div>`;
     const reactionBadgesMarkup = renderReactionBadgesMarkup(messageId, Array.isArray(msg?.reactions) ? msg.reactions : []);
     const editedAt = String(msg?.edited_at || '');
     const isQuoted = !!(msg?.is_quoted);
@@ -4990,32 +5094,37 @@ function renderChatMessage(msg, { isNewGroup, earlierTimelineTimestamp, showStat
     const attachmentMarkup = renderMessageAttachments(msg.attachments, canDeleteAttachmentFromMessage(msg),
         document.documentElement?.dataset?.imagePreview === 'collapsed');
     const isGroupReadOnlyViewer = normalizeChatType(currentChat?.type) === 'group' && !Boolean(currentChat?.is_group_member);
+    const canReact = !pending && !isGroupReadOnlyViewer && !currentChat?.viewing_history;
+    const reactLabel = canReact ? escapeHtml(uiText('react')) : '';
     const canReplyToMessage = !isGroupReadOnlyViewer && !isCurrentUserGroupMuted();
     const canPinMessage = !isGroupReadOnlyViewer && canCurrentUserPinMessages();
     const pinLabel = escapeHtml(chatLabel('pin'));
     const saved = (window.CAUSETTE_SAVED_MESSAGES || []).includes(messageId);
     const saveLabel = escapeHtml(uiText('save_message'));
     const threadReplies = Math.max(0, Number(msg.thread_replies) || 0);
-    const threadLabel = escapeHtml(uiText(threadReplies ? 'thread_reply_count' : 'thread_title', {count: threadReplies}));
+    const threadLabel = escapeHtml(uiText('thread_title'));
+    const threadUnread = msg.thread_unread === true;
+    const threadBadge = !pending && !isGroupReadOnlyViewer && threadReplies > 0
+        ? `<button type="button" class="message-thread-badge" data-thread-id="${messageId}" data-thread-unread="${threadUnread}" title="${escapeHtml(threadBadgeLabel(threadReplies, threadUnread))}" aria-label="${escapeHtml(threadBadgeLabel(threadReplies, threadUnread))}" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i><span aria-hidden="true">${threadReplies}</span></button>` : '';
 
     let editButton = '';
     let deleteButton = '';
-    if (canEditMessage(msg, isQuoted)) {
+    if (!poll && canEditMessage(msg, isQuoted)) {
         editButton = `<button type="button" class="text-zinc-400 hover:text-zinc-300 js-edit-link" title="${escapeHtml(uiText('edit'))}" aria-label="${escapeHtml(uiText('edit'))}" data-edit-message-id="${messageId}"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>`;
     }
-    if (canDeleteMessage(msg)) {
+    if (!poll && canDeleteMessage(msg)) {
         deleteButton = `<button type="button" class="text-zinc-400 hover:text-zinc-300 js-delete-link" title="${escapeHtml(uiText('delete'))}" aria-label="${escapeHtml(uiText('delete'))}" data-delete-message-id="${messageId}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>`;
     }
 
     const interactionControlsMarkup = isGroupReadOnlyViewer && !pending
         ? ''
         : `<div class="message-actions message-body-actions flex items-center gap-1 text-xs md:opacity-0 md:group-hover:opacity-100 md:pointer-events-none md:group-hover:pointer-events-auto md:transition-opacity md:duration-150 md:ease-out">
+                            ${canReact ? `<button type="button" class="message-reaction-trigger text-zinc-400 hover:text-zinc-300 js-react-link" title="${reactLabel}" aria-label="${reactLabel}" data-react-message-id="${messageId}"><i class="fa-solid fa-face-smile" aria-hidden="true"></i></button>` : ''}
                             ${canReplyToMessage ? `<button type="button" class="text-zinc-400 hover:text-zinc-300 js-quote-link" title="${escapeHtml(uiText('quote'))}" aria-label="${escapeHtml(uiText('quote'))}" data-quote-message-id="${messageId}" data-quote-username="${escapeHtml(quoteUsername)}" data-quote-content="${escapeHtml(String(msg.content || ''))}" data-quote-mention-map="${mentionMapJson}"><i class="fa-solid fa-reply" aria-hidden="true"></i></button>` : ''}
                             ${editButton}
                             ${deleteButton}
                             ${canPinMessage ? `<button type="button" class="text-zinc-400 hover:text-zinc-300 js-pin-link" title="${pinLabel}" aria-label="${pinLabel}" data-pin-message-id="${messageId}"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i></button>` : ''}
-                            <button type="button" class="text-zinc-400 hover:text-zinc-300 js-react-link" title="${escapeHtml(uiText('react'))}" aria-label="${escapeHtml(uiText('react'))}" data-react-message-id="${messageId}"><i class="fa-solid fa-face-smile" aria-hidden="true"></i></button>
-                            <button type="button" class="message-thread-trigger text-zinc-400 hover:text-zinc-300" data-thread-id="${messageId}" title="${threadLabel}" aria-label="${threadLabel}" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i>${threadReplies ? `<span aria-hidden="true">${threadReplies}</span>` : ''}</button>
+                            ${!pending && !threadReplies ? `<button type="button" class="message-thread-trigger text-zinc-400 hover:text-zinc-300" data-thread-id="${messageId}" title="${threadLabel}" aria-label="${threadLabel}" aria-haspopup="dialog"><i class="fa-regular fa-comments" aria-hidden="true"></i></button>` : ''}
                             <button type="button" class="text-zinc-400 hover:text-zinc-300" data-app-action="toggle-saved-message" data-message-key="${messageId}" title="${saveLabel}" aria-label="${saveLabel}" aria-pressed="${saved}"><i class="fa-bookmark ${saved ? 'fa-solid' : 'fa-regular'}" aria-hidden="true"></i></button>
                             ${pending ? '<span class="message-send-preview-status" role="status"></span>' : ''}
                         </div>`;
@@ -5029,16 +5138,20 @@ function renderChatMessage(msg, { isNewGroup, earlierTimelineTimestamp, showStat
                 ${isNewGroup ? `<div class="flex items-center gap-2 mb-0.5">${authorMarkup}${showStatus ? `<span class="presence-dot inline-block w-1.5 h-1.5 rounded-full ${escapeHtml(statusDotClass)}" title="${escapeHtml(statusLabel)}"></span>` : ''}</div>` : ''}
                 ${renderQuotedMessageBlock(msg)}
                 <div class="message-body">
-                    <div class="message-text text-zinc-200 js-message-content" data-raw-content="${escapeHtml(msg.content)}" data-mention-map="${mentionMapJson}">${renderMessageContent(msg.content, mentionMap)}</div>
+                    ${messageContent}
                     ${interactionControlsMarkup}
                 </div>
+                ${createLinkPreview(msg.link_preview, messageId, null, !pending && !isGroupReadOnlyViewer && messageUserId === Number(currentUserId))?.outerHTML ?? ''}
                 ${pending && attachmentMarkup ? `<div inert>${attachmentMarkup}</div>` : attachmentMarkup}
                 <div class="relative">
-                    ${pending ? '' : renderReactionPickerMarkup(messageId)}
-                    <div class="message-meta text-xs flex items-center gap-3">
-                        ${renderTimelineTimestamp(fullTimestamp, earlierTimelineTimestamp)}
-                        ${editedAt ? `<span class="text-zinc-500 italic">${escapeHtml(uiText('edited'))}</span>` : ''}
-                        ${isGroupReadOnlyViewer ? '' : reactionBadgesMarkup}
+                    ${canReact ? renderReactionPickerMarkup(messageId) : ''}
+                    <div class="message-meta text-xs">
+                        <div class="message-meta-line">
+                            ${renderTimelineTimestamp(fullTimestamp, earlierTimelineTimestamp)}
+                            ${isGroupReadOnlyViewer ? '' : reactionBadgesMarkup}
+                            ${editedAt ? `<span class="text-zinc-500 italic">${escapeHtml(uiText('edited'))}</span>` : ''}
+                        </div>
+                        ${threadBadge}
                     </div>
                 </div>
             </div>
@@ -5210,6 +5323,7 @@ function renderMessages(messages, options = {}) {
 
     const messagesMarkup = chunks.join('');
     const fragment = document.createRange().createContextualFragment(messagesMarkup);
+    hydratePollCards(fragment);
     const previews = outgoingMessagePreviews.get(box);
     if (previews?.size) {
         const displayedIds = new Set(messages.filter(message => !message.is_system_event).map(message => Number(message.id)));
@@ -5218,18 +5332,32 @@ function renderMessages(messages, options = {}) {
             else fragment.append(entry.preview);
         }
     }
-    box.replaceChildren(fragment);
-    if (typeof window.refreshUtcTimestamps === 'function') {
-        window.refreshUtcTimestamps(box);
-    }
-
+    let reactionFocus = null;
     if (openReactionPickerMessageId > 0) {
-        const picker = box.querySelector(`.js-reaction-picker[data-reaction-picker-for="${openReactionPickerMessageId}"]`);
-        if (picker) {
-            showReactionPalette(picker, openReactionPickerMessageId, 'message');
+        const pickerSelector = `.js-reaction-picker[data-reaction-picker-for="${openReactionPickerMessageId}"]`;
+        const picker = box.querySelector(`${pickerSelector}:not(.hidden)`);
+        const placeholder = fragment.querySelector(pickerSelector);
+        if (picker && placeholder) {
+            const active = document.activeElement;
+            if (picker.contains(active)) {
+                reactionFocus = active;
+            } else {
+                const triggerSelector = `.js-react-link[data-react-message-id="${openReactionPickerMessageId}"]`;
+                if (active?.matches(triggerSelector) && box.contains(active)) {
+                    reactionFocus = fragment.querySelector(triggerSelector);
+                }
+            }
+            // Reuse the open controls so their search, category and selection survive the new message rows.
+            placeholder.replaceWith(picker);
         } else {
             openReactionPickerMessageId = 0;
         }
+    }
+
+    box.replaceChildren(fragment);
+    reactionFocus?.focus({ preventScroll: true });
+    if (typeof window.refreshUtcTimestamps === 'function') {
+        window.refreshUtcTimestamps(box);
     }
 
     if (scrollMode === 'bottom') {
@@ -5506,7 +5634,7 @@ function bindDeleteMessageModal() {
 
     if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
-    document.addEventListener('keydown', (e) => {
+    addChatViewListener(document, 'keydown', (e) => {
         if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
     });
 
@@ -5768,18 +5896,18 @@ function bindMessageSettingsModal() {
 
     if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
-    document.addEventListener('keydown', (e) => {
+    addChatViewListener(document, 'keydown', (e) => {
         if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
     });
 
-    window.openMessageSettingsModal = () => {
+    setChatViewAction('openMessageSettingsModal', () => {
         if (!currentChat) return;
         if (editSelect) editSelect.value = currentChat.group_edit_window || 'never';
         if (deleteSelect) deleteSelect.value = currentChat.group_delete_window || 'never';
         if (visibilitySelect) visibilitySelect.value = currentChat.group_visibility || 'none';
         modal.classList.remove('hidden');
         modal.setAttribute('aria-hidden', 'false');
-    };
+    });
 
     if (form) {
         form.addEventListener('submit', async (e) => {

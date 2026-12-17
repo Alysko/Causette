@@ -4,7 +4,7 @@ The validation ZIP contains the PHP libraries and browser assets below. PHP, its
 
 | Component | Source revision | License and notice |
 | --- | --- | --- |
-| PHPMailer | [7.0.2](https://github.com/PHPMailer/PHPMailer/tree/v7.0.2) | LGPL. `public_html/vendor/phpmailer/LICENSE` and source notices. |
+| PHPMailer | [7.5.0](https://github.com/PHPMailer/PHPMailer/releases/tag/v7.5.0), [commit `1e4667f4341d9c084a5ab1f1cb8399f99f5a6741`](https://github.com/PHPMailer/PHPMailer/commit/1e4667f4341d9c084a5ab1f1cb8399f99f5a6741) | LGPL-2.1-only. `public_html/vendor/phpmailer/LICENSE` and source notices. |
 | PHP QR code generator | Imported PHP file. The exact upstream revision is unrecorded. | MIT. License and attribution in `public_html/vendor/phpqrcode/qrcode.php`. |
 | Tailwind CSS | [3.4.17](https://github.com/tailwindlabs/tailwindcss/tree/v3.4.17) | MIT. `public_html/assets/css/tailwind-license.txt`. |
 | Font Awesome Free | [6.7.2](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | MIT for code, CC BY 4.0 for icons and OFL 1.1 for fonts. `public_html/assets/css/fontawesome-license.txt`. |
@@ -15,3 +15,5 @@ The validation ZIP contains the PHP libraries and browser assets below. PHP, its
 | Unicode CLDR emoji annotations | [48.0.0](https://github.com/unicode-org/cldr-json/tree/4d06be52b51bb2f75688d0abe55c52a66afed790) | Unicode-3.0. `public_html/assets/locales/emoji-fr.json` contains the filtered French annotations and the license notice. |
 
 Use the archive manifest to identify the exact distributed bytes for components whose upstream revision is unrecorded.
+
+PHPMailer ships its upstream `LICENSE` and `src` files without local patches. On 2026-12-16, the official tag resolved to the same commit as the Packagist source reference. GitHub reported a valid signature for the commit. The annotated tag is unsigned. The signed commit object, both Git trees and all eight vendored blobs matched their Git object hashes. The Packagist advisory response listed eight affected-version ranges covering 7.0.2 and zero covering 7.5.0. Review current advisory ranges again for each release. [Packagist version metadata](https://packagist.org/packages/phpmailer/phpmailer) · [Packagist advisory response](https://packagist.org/api/security-advisories/?packages%5B%5D=phpmailer%2Fphpmailer)

@@ -116,6 +116,8 @@ let typingBeforeUnloadBound = false;
 let clientNavigationBound = false;
 let clientNavigation = null;
 let currentClientRenderedUrl = '';
+let currentClientRenderedHistoryKey = null;
+let clientHistoryRestoration = null;
 const groupMessagePreviews = new Map();
 const GROUP_PREVIEW_LIMIT = 8;
 const GROUP_PREVIEW_MAX_AGE_MS = 5 * 60 * 1000;
@@ -544,9 +546,7 @@ function clearRouteScopedState() {
         chatPollIntervalId = null;
     }
 
-    if (typeof messageInteractionHandlersBound !== 'undefined') {
-        messageInteractionHandlersBound = false;
-    }
+    if (typeof releaseChatViewBindings === 'function') releaseChatViewBindings();
 }
 
 function appPath(path) {
@@ -749,13 +749,15 @@ function setNavigationStatus(targetUrl) {
 }
 
 async function navigateApp(url, options = {}) {
-    const targetUrl = new URL(url, window.location.href);
+    const initialAddress = window.location.href;
+    const targetUrl = new URL(url, initialAddress);
     const renderedUrlString = String(currentClientRenderedUrl || (window.location.pathname + window.location.search + window.location.hash));
     const currentUrl = new URL(renderedUrlString, window.location.origin);
     const source = options.source || 'navigate';
     const updateHistory = options.updateHistory !== false;
 
-    if (targetUrl.href === currentUrl.href && (!options.force || source === 'popstate')) {
+    if (targetUrl.href === currentUrl.href && targetUrl.href === initialAddress && (!options.force || source === 'popstate')) {
+        if (source === 'popstate') currentClientRenderedHistoryKey = window.navigation?.currentEntry?.key ?? null;
         clientNavigation?.controller.abort();
         closeGroupPreview(clientNavigation, currentUrl.pathname);
         clientNavigation = null;
@@ -785,12 +787,26 @@ async function navigateApp(url, options = {}) {
     const fromUrl = currentUrl.pathname + currentUrl.search + currentUrl.hash;
     const toUrl = targetUrl.pathname + targetUrl.search + targetUrl.hash;
     const detail = { from: fromUrl, to: toUrl, source };
-    const keepCurrentView = () => {
-        if (source === 'popstate') {
-            window.history.replaceState(window.history.state, '', fromUrl);
-        }
+    const keepCurrentView = async () => {
         const message = document.getElementById('app-route-status')?.dataset.errorLabel;
         if (message && !serverConnectionOutage) showToast(message, 'error');
+        if (window.location.href === currentUrl.href) return false;
+
+        const browserNavigation = window.navigation;
+        if (currentClientRenderedHistoryKey && currentClientRenderedHistoryKey !== browserNavigation?.currentEntry?.key
+            && typeof browserNavigation?.traverseTo === 'function') {
+            const restoration = { key: currentClientRenderedHistoryKey, navigation };
+            clientHistoryRestoration = restoration;
+            try {
+                const { committed, finished } = browserNavigation.traverseTo(restoration.key);
+                await Promise.all([committed, finished]);
+                return false;
+            } catch {
+                // If traversal fails, let the browser load the selected entry.
+                if (clientHistoryRestoration === restoration) clientHistoryRestoration = null;
+            }
+        }
+        if (!controller.signal.aborted && window.location.href === initialAddress) window.location.reload();
         return false;
     };
 
@@ -809,7 +825,7 @@ async function navigateApp(url, options = {}) {
 
         if (controller.signal.aborted) return true;
         if ([408, 429, 502, 503, 504].includes(response.status)) {
-            return keepCurrentView();
+            return await keepCurrentView();
         }
         if (!response.ok || response.redirected) {
             groupMessagePreviews.delete(groupPreviewKey(targetUrl));
@@ -839,12 +855,13 @@ async function navigateApp(url, options = {}) {
         currentClientRenderedUrl = toUrl;
         init();
         currentClientRenderedUrl = window.location.pathname + window.location.search + window.location.hash;
+        currentClientRenderedHistoryKey = window.navigation?.currentEntry?.key ?? null;
         runRouteLifecycleHooks('after', detail);
         return true;
     } catch (error) {
         if (controller.signal.aborted) return true;
         if (isLikelyServerConnectionError(error)) {
-            return keepCurrentView();
+            return await keepCurrentView();
         }
 
         window.location.href = toUrl;
@@ -862,8 +879,10 @@ async function navigateApp(url, options = {}) {
 function bindClientNavigation() {
     if (clientNavigationBound) return;
     clientNavigationBound = true;
+    currentClientRenderedHistoryKey = window.navigation?.currentEntry?.key ?? null;
 
     window.addEventListener('pagehide', () => {
+        clientHistoryRestoration = null;
         clientNavigation?.controller.abort();
         closeGroupPreview(clientNavigation);
         groupMessagePreviews.clear();
@@ -894,6 +913,13 @@ function bindClientNavigation() {
     });
 
     window.addEventListener('popstate', () => {
+        // The traversal promises can settle before popstate. Preserve a newer link request on the return.
+        const restoration = clientHistoryRestoration;
+        clientHistoryRestoration = null;
+        if (restoration && window.navigation?.currentEntry?.key === restoration.key
+            && clientNavigation !== restoration.navigation && clientNavigation?.updateHistory) {
+            return;
+        }
         const targetUrl = new URL(window.location.href);
         if (!shouldHandleClientNavigationForUrl(targetUrl)) {
             window.location.reload();
@@ -914,6 +940,29 @@ async function reloadAppView(options = {}) {
         updateHistory: false,
         force: true
     });
+}
+
+function navigateWithFallback(url, options = {}) {
+    const targetUrl = appPath(String(url || '').trim());
+    if (!targetUrl) return;
+
+    if (typeof window.navigateApp === 'function') {
+        window.navigateApp(targetUrl, options).catch(() => {
+            window.location.href = targetUrl;
+        });
+        return;
+    }
+
+    window.location.href = targetUrl;
+}
+
+async function reloadCurrentView(options = {}) {
+    if (typeof window.reloadAppView === 'function') {
+        const success = await window.reloadAppView(options).catch(() => false);
+        if (success) return;
+    }
+
+    window.location.reload();
 }
 
 function normalizeChatType(type) {
@@ -1435,6 +1484,20 @@ function maybePromptForNewGroupName() {
     }
 }
 
+function flushTypingStatusBeacon() {
+    if (!typingActive || !currentChat) return;
+    typingActive = false;
+    clearTypingStopTimer();
+
+    const payload = new URLSearchParams({
+        csrf_token: getCsrfToken(),
+        chat_id: String(currentChat.id),
+        is_typing: '0'
+    });
+
+    navigator.sendBeacon(appPath('/api/chats/typing'), payload);
+}
+
 function init() {
     bindGlobalCallBarInteractions();
 
@@ -1520,20 +1583,6 @@ function init() {
             sendTypingStatus(false).catch(() => {});
         });
 
-        const flushTypingStatusBeacon = () => {
-            if (!typingActive || !currentChat) return;
-            typingActive = false;
-            clearTypingStopTimer();
-
-            const payload = new URLSearchParams({
-                csrf_token: getCsrfToken(),
-                chat_id: String(currentChat.id),
-                is_typing: '0'
-            });
-
-            navigator.sendBeacon(appPath('/api/chats/typing'), payload);
-        };
-
         if (!typingBeforeUnloadBound) {
             typingBeforeUnloadBound = true;
             window.addEventListener('beforeunload', flushTypingStatusBeacon);
@@ -1541,23 +1590,7 @@ function init() {
         }
     }
 
-    const searchForm = document.getElementById('user-search-form');
-    if (searchForm) {
-        searchForm.addEventListener('submit', searchUsers);
-    }
-
-    const messageSearchForm = document.getElementById('message-search-form');
-    if (messageSearchForm) {
-        messageSearchForm.addEventListener('submit', searchMessages);
-        const query = document.getElementById('message-search-input')?.value.trim() || '';
-        const savedOnly = messageSearchForm.dataset.savedOnly === '1';
-        if (savedOnly || query) searchMessagesPage(query, 1, savedOnly);
-    }
-
-    const postSearchForm = document.getElementById('post-search-form');
-    if (postSearchForm) {
-        postSearchForm.addEventListener('submit', searchPosts);
-    }
+    bindSearchForms(document.getElementById('app-main-content'), true);
 
     const urlParams = new URLSearchParams(window.location.search);
     const targetPostId = Number(urlParams.get('post') || 0);
@@ -1576,12 +1609,9 @@ function init() {
     bindInviteCopyButtons();
     bindInviteReferralModal();
     bindUnfriendModal();
-    bindNewPostModal();
-    bindProfilePostDeleteModal();
     bindProfilePosts();
     bindDashboardPostNavigation();
     bindAdminUsersPage();
-    bindReportModal();
     bindPageToast();
     bindTrashDeleteModal();
     bindTimezoneCombobox();
@@ -2187,12 +2217,13 @@ function bindSidebarToggle() {
         if (!mobileLayout.matches) setSidebarOpen(false);
     });
 
-    // Auto-close sidebar on mobile when a navigation link or chat item is clicked
-    sidebar.addEventListener('click', (event) => {
+    // Close the drawer when a sidebar action opens something in the current view.
+    document.addEventListener('click', (event) => {
         if (!mobileLayout.matches) return;
         if (!sidebar.classList.contains('mobile-open')) return;
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const action = event.target instanceof Element
-            ? event.target.closest('a[href], [data-chat-id], [data-app-action="create-group-chat"]')
+            ? event.target.closest('#app-sidebar :is(a[href], [data-chat-id], [data-app-action="create-group-chat"]), [data-sidebar-dialog] a[href]')
             : null;
         if (action) {
             setSidebarOpen(false, true);
@@ -2292,7 +2323,7 @@ function bindAppActions() {
         'unfriend': (data) => openUnfriendModal(Number(data.userId)),
         'accept-friend-request': (data) => acceptFriendRequest(Number(data.userId)),
         'cancel-friend-request': (data) => cancelFriendRequest(Number(data.userId)),
-        'send-friend-request': (data) => sendFriendRequestByValue(data.userNumber),
+        'send-friend-request': (data, button) => sendFriendRequestByValue(data.userNumber, button),
         'report-user': (data) => reportTarget('user', Number(data.userId)),
         'toggle-admin-user-menu': (data) => toggleAdminUserMenu(Number(data.userId)),
         'confirm-admin-user-role': (data) => confirmAdminUserRoleAction(Number(data.userId)),
@@ -2342,6 +2373,9 @@ function startAppInitOnce() {
     bindSidebarToggle();
     bindSidebarResize();
     bindAccountMenu();
+    bindNewPostModal();
+    bindProfilePostDeleteModal();
+    bindReportModal();
     init();
     initAppShell();
 }

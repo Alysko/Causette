@@ -17,6 +17,8 @@
             $toastMessage = \Causette\Localization\Locale::current()->text('ui.invalid_or_already_used_invite_code');
         } elseif ($flashError === 'captcha_failed') {
             $toastMessage = \Causette\Localization\Locale::current()->text('ui.captcha_verification_failed_please_try_again');
+        } elseif ($flashError === 'captcha_unavailable') {
+            $toastMessage = \Causette\Localization\Locale::current()->text('ui.captcha_unavailable');
         } elseif ($flashError !== null) {
             $toastMessage = \Causette\Localization\Locale::current()->text('ui.registration_failed_check_invite_code_and');
         }

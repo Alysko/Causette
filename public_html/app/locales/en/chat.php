@@ -50,7 +50,7 @@ return [
     'poll_expired' => 'Poll expired',
     'poll_expired_at' => 'Expired {time}',
     'poll_expires_at' => 'Expires {time}',
-    'poll_group_only' => 'Only group members can create polls',
+    'poll_group_only' => 'Only conversation members can create polls',
     'poll_meta' => '{expiry} · {votes} · by {creator}',
     'poll_option_empty' => 'Fill in every option or remove the unused fields',
     'poll_option_label' => 'Option {number}',

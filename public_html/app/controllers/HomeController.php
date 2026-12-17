@@ -6,7 +6,9 @@ require_once __DIR__ . '/../core/AccountPassword.php';
 require_once __DIR__ . '/../core/InvitationCodes.php';
 require_once __DIR__ . '/../core/MailDelivery.php';
 require_once __DIR__ . '/../core/ThreadReplies.php';
+require_once __DIR__ . '/../core/FriendshipScope.php';
 
+use Causette\Accounts\FriendshipScope;
 use Causette\Accounts\InvitationCodes;
 use Causette\Localization\DisplayPreferences;
 use Causette\Localization\Locale;
@@ -121,6 +123,7 @@ class HomeController extends Controller {
 
         $this->view('dashboard', [
             'friends' => $friends,
+            'friendshipScope' => FriendshipScope::mode((int)$userId),
             'visibleFriends' => $visibleFriends,
             'lastGroupChat' => $lastGroupChat,
             'pendingIncoming' => $pendingIncoming,

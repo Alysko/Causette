@@ -1,5 +1,8 @@
 <?php
 use Causette\Localization\Locale;
+use Causette\Captcha\CaptchaSiteVerify;
+
+require_once __DIR__ . '/../CaptchaSiteVerify.php';
 
 class CloudflareTurnstileCaptchaProvider implements CaptchaProviderInterface {
     public function getName(): string {
@@ -8,12 +11,6 @@ class CloudflareTurnstileCaptchaProvider implements CaptchaProviderInterface {
 
     public function getLabel(): string {
         return 'Cloudflare Turnstile';
-    }
-
-    public function isAvailable(): bool {
-        $siteKey = trim((string)(Setting::get('captcha_site_key') ?? ''));
-        $secretKey = trim((string)(Setting::get('captcha_secret_key') ?? ''));
-        return $siteKey !== '' && $secretKey !== '';
     }
 
     public function getScriptUrl(Locale $locale): string {
@@ -30,35 +27,10 @@ class CloudflareTurnstileCaptchaProvider implements CaptchaProviderInterface {
         return 'cf-turnstile-response';
     }
 
-    public function verify(string $token, string $ip): bool {
-        $secretKey = trim((string)(Setting::get('captcha_secret_key') ?? ''));
-        if ($secretKey === '' || $token === '') {
+    public function verify(string $token, string $ip, string $secretKey): ?bool {
+        if (strlen($token) > 2048) {
             return false;
         }
-
-        $ch = curl_init('https://challenges.cloudflare.com/turnstile/v0/siteverify');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query([
-                'secret' => $secretKey,
-                'response' => $token,
-                'remoteip' => $ip,
-            ]),
-            CURLOPT_TIMEOUT => 10,
-        ]);
-
-        $response = curl_exec($ch);
-
-        if ($response === false) {
-            return false;
-        }
-
-        $result = json_decode($response, true);
-        return is_array($result) && !empty($result['success']);
-    }
-
-    public function getScriptDomains(): array {
-        return ['https://challenges.cloudflare.com'];
+        return CaptchaSiteVerify::check('https://challenges.cloudflare.com/turnstile/v0/siteverify', $secretKey, $token, $ip);
     }
 }

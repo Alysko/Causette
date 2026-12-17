@@ -47,16 +47,7 @@ class ErrorHandler {
     public static function register() {
         ini_set('display_errors', '0');
         ini_set('log_errors', '1');
-        $logDir = trim((string)(getenv('LOG_DIRECTORY') ?: ''));
-        if ($logDir === '' && defined('APP_LOG_DIRECTORY')) {
-            $logDir = trim((string)APP_LOG_DIRECTORY);
-        }
-        if ($logDir !== '') {
-            $logDir = rtrim($logDir, '/');
-            if (is_dir($logDir) || @mkdir($logDir, 0775, true)) {
-                ini_set('error_log', $logDir . '/error.log');
-            }
-        }
+        self::configureErrorLog();
         error_reporting(E_ALL);
 
         set_exception_handler(function ($exception) {
@@ -100,6 +91,54 @@ class ErrorHandler {
             ]);
             exit;
         });
+    }
+
+    private static function configureErrorLog(): void
+    {
+        ini_set('error_log_mode', '0600');
+        $configuredLog = trim((string)ini_get('error_log'));
+        if ($configuredLog === 'syslog' || self::isPrivateLog($configuredLog)) {
+            return;
+        }
+
+        $logDir = trim((string)(getenv('LOG_DIRECTORY') ?: ''));
+        if ($logDir === '' && defined('APP_LOG_DIRECTORY')) {
+            $logDir = trim((string)APP_LOG_DIRECTORY);
+        }
+        if ($logDir !== '') {
+            $logDir = rtrim($logDir, '/');
+            if (is_dir($logDir) || @mkdir($logDir, 0700, true)) {
+                $fallback = $logDir . '/error.log';
+                if (self::isPrivateLog($fallback) && ini_set('error_log', $fallback) !== false) {
+                    return;
+                }
+            }
+        }
+        ini_set('error_log', '');
+    }
+
+    private static function isPrivateLog(string $path): bool
+    {
+        $path = str_replace('\\', '/', $path);
+        if (!preg_match('~\A(?:[A-Za-z]:)?/~', $path) || is_link($path)) {
+            return false;
+        }
+        $parent = realpath(dirname($path));
+        if ($parent === false || !is_dir($parent)
+            || (file_exists($path) ? !is_file($path) || !is_writable($path) : !is_writable($parent))) {
+            return false;
+        }
+        $public = realpath(dirname(__DIR__, 2));
+        if ($public === false) {
+            return false;
+        }
+        $parent = str_replace('\\', '/', $parent);
+        $public = str_replace('\\', '/', $public);
+        if (PHP_OS_FAMILY === 'Windows') {
+            $parent = strtolower($parent);
+            $public = strtolower($public);
+        }
+        return $parent !== $public && !str_starts_with($parent, $public . '/');
     }
 
     public static function abort($status, $message = 'Unexpected error', $debug = []) {

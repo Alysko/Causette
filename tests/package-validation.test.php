@@ -58,7 +58,9 @@ try {
     $indexPath = 'public_html/index.php';
     $cssPath = 'public_html/assets/css/causette.css';
     $runtimePath = 'public_html/app/core/Locale.php';
-    foreach ([...REQUIRED_PACKAGE_PATHS, 'docs/.htaccess', 'storage/.htaccess'] as $path) {
+    $migrationPath = 'public_html/app/install/ReactionSchemaUpgrade.php';
+    $timelineFlagsPath = 'public_html/app/core/TimelineMessageFlags.php';
+    foreach ([...REQUIRED_PACKAGE_PATHS, ...REQUIRED_RUNTIME_PATHS] as $path) {
         writePackageFixture($source, $path, "$path fixture");
     }
     writePackageFixture($source, '.gitignore', "public_html/app/config/config.php\nstorage/setup.json\n");
@@ -71,14 +73,20 @@ try {
     packageGit($source, '-c', 'user.name=Causette', '-c', 'user.email=fixture@example.test', 'commit', '--quiet', '-m', 'fixture');
 
     unlink("$source/$deletedPath");
-    $runtimeFiles = [$runtimePath, 'public_html/app/locales/fr/chat.php', 'public_html/app/locales/en/chat.php',
+    $runtimeFiles = [$runtimePath, $migrationPath, $timelineFlagsPath, 'public_html/app/locales/fr/chat.php', 'public_html/app/locales/en/chat.php',
         'public_html/fonts/atkinson.css', 'public_html/fonts/atkinson-hyperlegible-next-OFL.txt',
         'public_html/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2',
         'storage/emojis/openmoji.csv', 'README.fr.md', 'docs/functional-coverage.md',
-        'docs/v2-feature-coverage.md', 'docs/security-verification.md'];
+        'docs/v2-feature-coverage.md', 'docs/security-verification.md',
+        'public_html/assets/help/user-guide.html', 'public_html/assets/help/user-guide.css',
+        'public_html/assets/help/conversations.png', 'public_html/assets/help/settings.png',
+        'public_html/assets/help/documents.png', 'public_html/assets/help/user-guide-fr.html',
+        'public_html/assets/help/conversations-fr.png', 'public_html/assets/help/settings-fr.png',
+        'public_html/assets/help/documents-fr.png'];
     $excludedFiles = ['frontend/node_modules/dev-only/index.js', 'public_html/app/config/config.php',
         'public_html/app/config/example.config.php', 'public_html/private-export.sql', 'public_html/assets/js/backups/runtime.js',
-        'storage/setup.json', 'storage/attachments/private.png', 'storage/logs/debug.log', 'PROJECT-STATE.md', 'tests/package-fixture.php'];
+        'public_html/assets/help/draft.html', 'storage/setup.json', 'storage/attachments/private.png',
+        'storage/logs/debug.log', 'PROJECT-STATE.md', 'tests/package-fixture.php'];
     foreach ([...$runtimeFiles, ...$excludedFiles] as $path) {
         writePackageFixture($source, $path, "$path fixture");
     }
@@ -168,9 +176,45 @@ try {
     packageCheck($replacements === 2 && file_put_contents($duplicate, $bytes) !== false, 'Could not prepare the duplicate ZIP fixture.');
     expectPackageRejection($duplicate, 'Duplicate ZIP entry');
 
-    $missing = "$fixture/missing.zip";
-    editPackageFixture($archive, $missing, static fn (ZipArchive $zip) => $zip->deleteName($runtimePath));
+    $missing = "$fixture/missing-manifest-file.zip";
+    editPackageFixture($overlay, $missing, static fn (ZipArchive $zip) => $zip->deleteName($newPath));
     expectPackageRejection($missing, 'manifest names a file absent');
+
+    $requiredExamples = [
+        $runtimePath, $migrationPath, $timelineFlagsPath, 'public_html/app/core/DisplayPreferences.php',
+        'public_html/app/core/CallConversation.php', 'public_html/app/modules/captcha/CaptchaSiteVerify.php',
+        'storage/.htaccess',
+    ];
+    foreach ($requiredExamples as $index => $requiredPath) {
+        $incomplete = "$fixture/incomplete-$index.zip";
+        editPackageFixture($archive, $incomplete, static function (ZipArchive $zip) use ($requiredPath): void {
+            packageCheck($zip->deleteName($requiredPath), "Missing fixture entry: $requiredPath");
+            $manifest = json_decode($zip->getFromName('MANIFEST.json'), true, 512, JSON_THROW_ON_ERROR);
+            $manifest['files'] = array_values(array_filter(
+                $manifest['files'],
+                static fn (array $file): bool => $file['path'] !== $requiredPath,
+            ));
+            $zip->addFromString('MANIFEST.json', packageJson($manifest));
+        });
+        expectPackageRejection($incomplete, "Required package file is missing: $requiredPath");
+        if ($requiredPath === $migrationPath) {
+            file_put_contents("$incomplete.sha256", hash_file('sha256', $incomplete) . '  ' . basename($incomplete) . "\n");
+            $fromPrevious = "$fixture/from-previous.zip";
+            buildPackage($source, $fromPrevious, $buildDate, $incomplete);
+            packageCheck(isset(verifyPackage($fromPrevious)['entries'][$migrationPath]),
+                'An earlier timestamp baseline must still produce a ZIP with the current migration.');
+        }
+    }
+
+    packageCheck(unlink("$source/$migrationPath"), 'Could not remove the migration from the source fixture.');
+    $buildError = null;
+    try {
+        buildPackage($source, "$fixture/incomplete-build.zip");
+    } catch (RuntimeException $error) {
+        $buildError = $error->getMessage();
+    }
+    packageCheck($buildError === "Required package file is missing: $migrationPath"
+        && !file_exists("$fixture/incomplete-build.zip"), 'The builder must refuse an incomplete source tree.');
 
     echo "Validation ZIP, timestamp overlay and refusal cases passed.\n";
 } finally {

@@ -19,7 +19,18 @@ class EmailTwoFAProvider implements TwoFAProviderInterface {
     }
 
     public function isAvailable(int $userId): bool {
-        return MailDelivery::isConfigured();
+        $settings = Setting::getMany(['mail_transport', 'mail_host', 'mail_user', 'mail_from', 'mail_pass']);
+        if (array_key_exists('mail_transport', $settings)) {
+            return true;
+        }
+
+        // Older installations can have saved SMTP settings without an explicit transport.
+        foreach ($settings as $value) {
+            if (trim((string)$value) !== '') {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function sendChallenge(int $userId, ?string $deliveryCode): bool {

@@ -21,4 +21,10 @@ if (!in_array('1.0.11', $metadata['compatible_database_versions'], true)
     || !in_array($metadata['database_version'], ReactionSchemaUpgrade::TARGETS, true)) {
     throw new RuntimeException('Existing installations must have an authorized update path.');
 }
-echo "Thread attachment and reaction tables and the update path are registered.\n";
+if (!isset($tables['thread_read_states'])
+    || !str_contains($tables['thread_read_states'], 'PRIMARY KEY (root_id, user_id)')
+    || !in_array('1.0.13', $metadata['compatible_database_versions'], true)
+    || version_compare($metadata['database_version'], '1.0.13', '<=')) {
+    throw new RuntimeException('Fresh and existing group threads must support per-account read cursors.');
+}
+echo "Thread attachment, reaction and read cursor tables and the update path are registered.\n";

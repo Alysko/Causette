@@ -119,6 +119,16 @@ expectSame('fr', Locale::resolve(null, null, 'fr-CA,en;q=0.4')->language(), 'Lan
 expectSame('en', Locale::resolve('bogus', null, 'zz;q=1')->language(), 'Unsupported languages fall back to English');
 expectSame('en', Locale::resolve('en', 'fr', 'fr')->language(), 'Explicit selection takes precedence');
 
+foreach (['en' => ['PM', 'New conversation'], 'fr' => ['MP', 'Nouvelle conversation']] as $language => [$private, $create]) {
+    $locale = Locale::resolve($language);
+    expectSame('Conversations', $locale->text('ui.chats'), 'Sidebar conversation section');
+    expectSame($private, $locale->text('ui.pm'), 'Sidebar private messages section');
+    expectSame('Conversation', $locale->text('browser.sidebar_group'), 'Conversation badge');
+    expectSame($private, $locale->text('browser.sidebar_direct'), 'Private message badge');
+    expectSame($create, $locale->text('ui.new_group'), 'New conversation action');
+    expectSame('Conversations', $locale->text('documents.groups'), 'Conversation attachments tab');
+}
+
 $fr = Locale::resolve('fr');
 expectSame('Tableau de bord', $fr->text('ui.dashboard'), 'The dashboard uses the French catalog');
 expectSame('Café &amp; thé (1 vote)', $fr->html('chat.option_vote_label', [

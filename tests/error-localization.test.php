@@ -94,3 +94,38 @@ if (!str_contains($debug, 'Version de l’application :')
 }
 
 echo "Browser HTTP errors, rate-limit feedback, mounted paths and the bot response contract passed.\n";
+
+$logRoot = sys_get_temp_dir() . '/causette-log-' . bin2hex(random_bytes(8));
+mkdir($logRoot, 0700);
+define('APP_BASE_PATH', '');
+define('APP_LOG_DIRECTORY', $logRoot . '/storage');
+$selected = $logRoot . '/error.log';
+$fallback = APP_LOG_DIRECTORY . '/error.log';
+$_SERVER['DOCUMENT_ROOT'] = realpath(__DIR__ . '/../public_html');
+try {
+    foreach ([$selected => $selected, $_SERVER['DOCUMENT_ROOT'] . '/error.log' => $fallback] as $setting => $expected) {
+        ini_set('error_log', $setting);
+        ErrorHandler::register();
+        restore_error_handler();
+        restore_exception_handler();
+        if (ini_get('error_log') !== $expected) {
+            throw new RuntimeException('Causette must retain a private host log and replace a public log destination.');
+        }
+        error_log('synthetic Causette diagnostic');
+        if (!str_contains((string)file_get_contents($expected), 'synthetic Causette diagnostic')) {
+            throw new RuntimeException('The selected log destination did not receive the diagnostic.');
+        }
+    }
+    echo "Private hosting log selection and fallback passed.\n";
+} finally {
+    ini_set('error_log', '');
+    foreach ([$selected, $fallback] as $file) {
+        if (is_file($file)) {
+            unlink($file);
+        }
+    }
+    if (is_dir(APP_LOG_DIRECTORY)) {
+        rmdir(APP_LOG_DIRECTORY);
+    }
+    rmdir($logRoot);
+}

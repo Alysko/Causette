@@ -23,7 +23,8 @@ final class CredentialUpgrade
             $connection = Database::getInstance();
             $connection->beginTransaction();
             try {
-                $secrets = Database::query('SELECT `key`, `value` FROM settings WHERE `key` IN (?, ?) FOR UPDATE',
+                $placeholders = implode(', ', array_fill(0, count(SecretSettings::NAMES), '?'));
+                $secrets = Database::query("SELECT `key`, `value` FROM settings WHERE `key` IN ($placeholders) FOR UPDATE",
                     SecretSettings::NAMES)->fetchAll();
                 if (!SetupConfiguration::exists($keyFile)) {
                     foreach ($secrets as $secret) {

@@ -1,5 +1,13 @@
 # Frontend assets
 
+## Maintain the user guide and tours
+
+When a change moves, renames, adds or removes a user-facing control, review both guides ([English](../public_html/assets/help/user-guide.html) and [French](../public_html/assets/help/user-guide-fr.html)) and the affected tour in the same patch. Use the labels users will actually see. Refresh the affected screenshots in both languages from the changed interface with a disposable account and fictional content. Crop to the controls being explained and update the alternative text when the image changes.
+
+Tour stops live in [the invitation partial](../public_html/app/views/partials/user-tour-invitation.php). Each stop points to a `data-tour-stop` marker on the real control. Give a stop a visible target at phone and desktop sizes when the layout differs. Keep tour text in the English and French catalogs. For each new optional feature, add its own invitation and replay entry under **Settings → Help**, gated by the same availability check as the feature link.
+
+Run `node --test tests/user-help.test.mjs` to check the guide assets and tour markers. With PHP and Playwright installed for development, run `node tests/user-tours.browser.cjs` to check the interface and Documents tours and `node tests/call-tour.browser.cjs` to check the call examples and their Settings link. Keep call examples aligned with the actual controls and keep them free of media permission requests and call actions. For interface changes, open the affected tour and guide at phone and desktop widths and compare each step and screenshot with the current page.
+
 The main and standalone layouts load a local Tailwind stylesheet. The main layout also loads Font Awesome from local CSS and web fonts. These files are part of the uploadable package and require no build tools on the host.
 
 Administrators can select **Modern** or **Classic** under **Settings → System → Interface style**. The choice applies site-wide on the next full page load. Classic is the default for new and existing sites without a saved choice. Modern loads `public_html/assets/css/interface-modern.css` from the main layout and uses the existing account theme and display preferences.
@@ -11,6 +19,8 @@ Run `npm ci --ignore-scripts` and `npm run build` from `frontend/` in a developm
 - Message and post reactions use Microsoft's [Fluent Emoji 3D](https://github.com/microsoft/fluentui-emoji/tree/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc) PNGs. The MIT notice, source paths and Git blob IDs are recorded in `public_html/assets/img/reactions/credits.json`.
 
 The package browser checks block third-party requests on the login and dashboard. They also exercise the enforced policy, client-side navigation and both CAPTCHA integrations with fixture scripts and frames.
+
+The reaction picker for messages and thread replies opens on **Common**. Its suggestions use up to 12 recently applied emojis. Reusing an emoji within three days adds a day of priority, up to three days beyond its latest use. Entries stop appearing 30 days after their last use. The shipped defaults fill the available slots. The preference is stored in the browser profile for the signed-in account and installation base path on that origin. The preference falls back to the defaults when browser storage is unavailable or cleared.
 
 Application HTML uses a fresh per-response nonce for trusted scripts and loads styles from local stylesheets. Serve these responses with their original CSP header and keep them out of shared caches. Use CSS classes for fixed styles and set individual CSS properties for dynamic values. Bind events in JavaScript. Page-specific inline scripts that must run during client-side navigation need the response nonce and the `data-page-script` marker. The navigation code checks the nonce against the fetched policy before running the script in the current document.
 

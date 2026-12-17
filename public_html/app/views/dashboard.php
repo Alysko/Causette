@@ -29,18 +29,15 @@ $tr = $locale->html(...);
     <?php endif; ?>
 
     <div class="mb-6 flex flex-col items-start gap-3 md:flex-row md:items-center md:justify-between">
-        <h1 class="text-3xl font-bold"><?= $tr('ui.dashboard') ?></h1>
+        <h1 class="text-3xl font-bold" data-tour-return tabindex="-1"><?= $tr('ui.dashboard') ?></h1>
         <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            <a href="<?= htmlspecialchars(base_url('/search'), ENT_QUOTES, 'UTF-8') ?>" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition">
-                <i class="fa fa-magnifying-glass text-xs"></i>
-                <?= $tr('ui.search') ?>
-            </a>
-            <a href="<?= htmlspecialchars(base_url('/settings'), ENT_QUOTES, 'UTF-8') ?>" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition">
+            <a data-tour-stop="settings" href="<?= htmlspecialchars(base_url('/settings'), ENT_QUOTES, 'UTF-8') ?>" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition">
                     <i class="fa-solid fa-cog text-xs"></i>
                     <?= $tr('ui.settings') ?>
                 </a>
         </div>
     </div>
+    <?php $tourName = 'interface'; require __DIR__ . '/partials/user-tour-invitation.php'; ?>
 
     <?php
         $dashboardAnnouncement = trim((string)($announcementMessage ?? ''));
@@ -87,7 +84,10 @@ $tr = $locale->html(...);
     <?php endif; ?>
 
     <section class="mb-8">
-    <h2 class="text-xl font-semibold text-zinc-300 mb-4"><?= $tr('ui.friends') ?></h2>
+    <div class="friendship-scope-heading mb-4">
+        <h2 data-tour-stop="friends" class="text-xl font-semibold text-zinc-300"><?= $tr('ui.friends') ?></h2>
+        <?php $friendshipScopeOrigin = 'dashboard'; require __DIR__ . '/partials/friendship-scope.php'; ?>
+    </div>
 
     <?php
         $toastMessage = '';
@@ -98,6 +98,11 @@ $tr = $locale->html(...);
             $toastMessage = $locale->text('feedback.chat_not_found');
         } elseif ($flashError === 'user_not_found') {
             $toastMessage = $locale->text('feedback.user_not_found');
+        } elseif ($flashError === 'friendship_scope_invalid') {
+            $toastMessage = $locale->text('feedback.friendship_scope_invalid');
+        } elseif ($flashSuccess === 'friendship_scope_saved') {
+            $toastMessage = $locale->text('feedback.friendship_scope_saved');
+            $toastKind = 'success';
         } elseif ($flashSuccess === 'update_complete') {
             $toastMessage = $locale->text('feedback.update_complete');
             $toastKind = 'success';
@@ -267,7 +272,7 @@ $tr = $locale->html(...);
         <div class="flex items-center justify-between gap-3 mb-4">
             <h2 class="text-xl font-semibold text-zinc-300"><?= $tr('ui.posts') ?></h2>
             <div class="flex items-center gap-3">
-                <button type="button" data-app-action="new-post" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm transition">
+                <button type="button" data-app-action="new-post" data-tour-stop="posts" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm transition">
                     <i class="fa fa-plus text-xs"></i> <?= $tr('ui.new_post') ?>
                 </button>
             </div>

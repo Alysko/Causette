@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Causette\Accounts\FriendshipScope;
 use Causette\Installation\InstallDatabase;
 use Causette\Localization\DisplayPreferences;
 use Causette\Security\AccountPassword;
@@ -246,6 +247,12 @@ if ($mode === 'email') {
     session_start();
     DisplayPreferences::save(['language' => 'fr', 'date_format' => '', 'time_format' => ''], 2);
     Database::query('UPDATE users SET email_verified_at = NULL WHERE id = 2');
+    require_once $application . 'core/FriendshipScope.php';
+    expectMfa(FriendshipScope::save(1, 'future'), 'The fixture account must opt in to future friendships');
+    $hasFriendship = static fn(int $id): bool => (bool)Database::query(
+        "SELECT 1 FROM friends WHERE status = 'accepted' AND ((user_id = 1 AND friend_id = ?) OR (user_id = ? AND friend_id = 1))",
+        [$id, $id],
+    )->fetchColumn();
     $controller = new MfaFixtureController();
     $mail = new MfaFixtureMailFactor();
     (new ReflectionProperty(TwoFAManager::class, 'providers'))->setValue(null, [$mail]);
@@ -271,12 +278,30 @@ if ($mode === 'email') {
     $recentSession = $_SESSION;
     $_SESSION = $staleSession;
     $_POST['code'] = $controller->messages[0];
-    expectMfa(mfaFixtureAction($controller->verifyEmail(...)) === '/verify-email' && User::find(2)->email_verified_at === null,
+    expectMfa(mfaFixtureAction($controller->verifyEmail(...)) === '/verify-email' && User::find(2)->email_verified_at === null
+        && !$hasFriendship(2),
         'The previous browser request must not verify the address with a superseded code');
     $_SESSION = $recentSession;
     $_POST['code'] = $controller->messages[2];
+    $pdo->exec("CREATE TRIGGER fixture_refuse_challenge_consumption BEFORE DELETE ON settings FOR EACH ROW
+        BEGIN
+            IF OLD.`key` = 'auth_challenge_email_2' THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture blocked challenge consumption';
+            END IF;
+        END");
+    try {
+        mfaFixtureAction($controller->verifyEmail(...));
+        throw new LogicException('Expected verification to fail while consuming the challenge');
+    } catch (PDOException $failure) {
+        expectMfa($failure->getCode() === '45000', 'Expected the simulated challenge storage failure');
+    } finally {
+        $pdo->exec('DROP TRIGGER fixture_refuse_challenge_consumption');
+    }
+    expectMfa(User::find(2)->email_verified_at === null && !$hasFriendship(2),
+        'Failed challenge consumption must roll back verification and enrollment');
     expectMfa(mfaFixtureAction($controller->verifyEmail(...)) === '/login' && !isset($_SESSION['user_id'])
         && User::find(2)->email_verified_at !== null, 'Email confirmation must not bypass the configured second factor');
+    expectMfa($hasFriendship(2), 'Successful email confirmation must enroll the verified member');
     $_POST = ['csrf_token' => 'fixture-csrf', 'identifier' => 'fixturepeer', 'password' => FIXTURE_PASSWORD];
     expectMfa(mfaFixtureAction($controller->login(...)) === '/2fa' && is_string($mail->deliveredCode),
         'Verified address must proceed through the email second factor');
@@ -303,8 +328,46 @@ if ($mode === 'email') {
     expectMfa(mfaFixtureAction($controller->login(...)) === '/login' && !isset($_SESSION['2fa_pending_user'])
         && Setting::get('auth_challenge_mfa_2') === null,
         'An exhausted login budget must follow the account across its identifier and network');
+
+    (new ReflectionProperty(TwoFAManager::class, 'providers'))->setValue(null, []);
+    Setting::set('invite_code_required', '0');
+    $_POST = ['csrf_token' => 'fixture-csrf', 'username' => 'pendingfriend',
+        'email' => 'pendingfriend@example.test', 'password' => FIXTURE_PASSWORD];
+    expectMfa(mfaFixtureAction($controller->register(...)) === '/verify-email', 'Registration must respect required verification');
+    $pending = User::findByEmail('pendingfriend@example.test');
+    expectMfa($pending && $pending->email_verified_at === null && !$hasFriendship((int)$pending->id),
+        'A pending registration must stay outside the friendship scope');
+
+    Setting::set('email_verification_required', '0');
+    $_POST = ['csrf_token' => 'fixture-csrf', 'identifier' => 'pendingfriend', 'password' => FIXTURE_PASSWORD];
+    expectMfa(mfaFixtureAction($controller->login(...)) === '/' && (int)Auth::user()?->id === (int)$pending->id
+        && User::find($pending->id)->email_verified_at !== null && $hasFriendship((int)$pending->id),
+        'First login with verification disabled must verify and enroll the pending member');
+
+    $_SESSION = ['csrf_token' => 'fixture-csrf'];
+    $_POST = ['csrf_token' => 'fixture-csrf', 'username' => 'immediatefriend',
+        'email' => 'immediatefriend@example.test', 'password' => FIXTURE_PASSWORD, 'invite_code' => '1000-2000'];
+    Database::query("INSERT INTO invite_codes (code, creator_id) VALUES ('1000-2000', 1)");
+    $pdo->exec("CREATE TRIGGER fixture_refuse_friendship BEFORE INSERT ON friends FOR EACH ROW
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture blocked friendship write'");
+    try {
+        mfaFixtureAction($controller->register(...));
+        throw new LogicException('Registration must attempt enrollment before committing');
+    } catch (PDOException $failure) {
+        expectMfa($failure->getCode() === '45000', 'Expected the simulated friendship storage failure');
+    } finally {
+        $pdo->exec('DROP TRIGGER fixture_refuse_friendship');
+    }
+    $invite = Database::query("SELECT used_by, used_at FROM invite_codes WHERE code = '1000-2000'")->fetch();
+    expectMfa(!User::findByEmail('immediatefriend@example.test') && $invite->used_by === null && $invite->used_at === null,
+        'Failed enrollment must roll back the registration and leave its invitation available');
+    expectMfa(mfaFixtureAction($controller->register(...)) === '/', 'Registration must succeed when enrollment can be retried');
+    $registered = User::findByEmail('immediatefriend@example.test');
+    expectMfa($registered && $registered->email_verified_at !== null && $hasFriendship((int)$registered->id),
+        'Registration with verification disabled must enroll the verified new member');
+
     session_write_close();
-    echo "Email verification, bounded resends, proof storage and email MFA passed with a synthetic transport\n";
+    echo "Email verification, bounded resends, email MFA and transactional friendship enrollment passed\n";
     exit;
 }
 

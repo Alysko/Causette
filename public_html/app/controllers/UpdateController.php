@@ -35,13 +35,21 @@ class UpdateController extends Controller
     public function showUpdate(): void
     {
         $this->requireAdministrator();
-        $version = $this->requireSupportedVersion();
+        $this->renderUpdate($this->requireSupportedVersion());
+    }
+
+    private function renderUpdate(string $version, ?string $failureReference = null): void
+    {
+        if ($failureReference !== null) {
+            http_response_code(503);
+        }
         $this->viewRaw('update', [
             'csrf' => $this->csrfToken(),
             'dbVersion' => $version,
             'appVersion' => APP_VERSION,
             'recentAuthentication' => $this->hasRecentPasswordAuthentication(),
-            'reactionSteps' => $this->reactionUpgradeProgress(),
+            'reactionSteps' => $failureReference === null ? $this->reactionUpgradeProgress() : null,
+            'failureReference' => $failureReference,
             'apiLimitsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::API_LIMIT_TARGET, '>=')
                 && version_compare($version, ReactionSchemaUpgrade::API_LIMIT_TARGET, '<'),
             'groupNotificationsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::GROUP_NOTIFICATIONS_TARGET, '>=')
@@ -60,6 +68,14 @@ class UpdateController extends Controller
                 && version_compare($version, ReactionSchemaUpgrade::CONVERSATION_ACTIONS_TARGET, '<'),
             'documentFolderColorsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::DOCUMENT_FOLDER_COLORS_TARGET, '>=')
                 && version_compare($version, ReactionSchemaUpgrade::DOCUMENT_FOLDER_COLORS_TARGET, '<'),
+            'threadReadStatesUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::THREAD_READ_STATES_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::THREAD_READ_STATES_TARGET, '<'),
+            'friendshipScopeUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::FRIENDSHIP_SCOPE_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::FRIENDSHIP_SCOPE_TARGET, '<'),
+            'threadParityUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::THREAD_PARITY_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::THREAD_PARITY_TARGET, '<'),
+            'linkPreviewsUpgrade' => version_compare(CAUSETTE_DATABASE_VERSION, ReactionSchemaUpgrade::LINK_PREVIEWS_TARGET, '>=')
+                && version_compare($version, ReactionSchemaUpgrade::LINK_PREVIEWS_TARGET, '<'),
         ]);
     }
 
@@ -77,9 +93,11 @@ class UpdateController extends Controller
 
         try {
             $advanced = $this->advanceVersion($version);
-        } catch (Throwable) {
-            error_log('[Causette] The database update could not complete. Check the schema, CREATE and ALTER permissions.');
-            ErrorHandler::abort(503);
+        } catch (Throwable $failure) {
+            $reference = bin2hex(random_bytes(6));
+            $this->logUpdateFailure($reference, $version, $failure);
+            $this->renderUpdate($version, $reference);
+            return;
         }
         if (!$advanced) {
             ErrorHandler::abort(409);
@@ -87,6 +105,26 @@ class UpdateController extends Controller
 
         $this->flash('success', 'update_complete');
         $this->redirect('/');
+    }
+
+    private function logUpdateFailure(string $reference, string $version, Throwable $failure): void
+    {
+        // Driver messages may include values from existing rows or connection details.
+        $details = $failure instanceof PDOException ? $failure->errorInfo : null;
+        $state = is_string($details[0] ?? null) && preg_match('/\A[A-Z0-9]{5}\z/', $details[0])
+            ? $details[0] : '-';
+        $driverCode = filter_var($details[1] ?? null, FILTER_VALIDATE_INT);
+        error_log(sprintf(
+            '[Causette] Database update %s failed (%s to %s) at %s:%d [%s; SQLSTATE=%s; driver=%s]',
+            $reference,
+            $version,
+            CAUSETTE_DATABASE_VERSION,
+            basename($failure->getFile()),
+            $failure->getLine(),
+            get_class($failure),
+            $state,
+            $driverCode === false ? '-' : (string)$driverCode,
+        ));
     }
 
     protected function advanceVersion(string $version): bool

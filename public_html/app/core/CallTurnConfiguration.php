@@ -6,11 +6,10 @@ namespace Causette\Calls;
 
 use Causette\Installation\SetupConfiguration;
 use Causette\Installation\SetupFailure;
-use Chat;
-use Database;
 use JsonException;
 
 require_once __DIR__ . '/../install/SetupConfiguration.php';
+require_once __DIR__ . '/CallConversation.php';
 
 final class CallTurnConfiguration
 {
@@ -39,13 +38,7 @@ final class CallTurnConfiguration
             return null;
         }
 
-        // Both callers check participation. Archiving keeps those membership rows for restore.
-        $archiveFilter = Chat::supportsSoftDelete() ? ' AND ch.deleted_at IS NULL' : '';
-        if (!Database::query(
-            "SELECT 1 FROM calls c JOIN chats ch ON ch.id = c.chat_id
-             WHERE c.id = ? AND c.status = 'active'" . $archiveFilter,
-            [$callId],
-        )->fetchColumn()) {
+        if (CallConversation::activeCall($callId) === null) {
             return null;
         }
 

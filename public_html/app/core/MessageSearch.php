@@ -72,32 +72,31 @@ final class MessageSearch
         ));
     }
 
-    /** @param list<int>|null $savedIds */
-    public function results(int $userId, int $page, bool $supportsChatTitle, ?array $savedIds): array
+    /** @param array{messages: list<int>, replies: list<int>}|null $bookmarks */
+    public function results(int $userId, int $page, bool $supportsChatTitle, ?array $bookmarks): array
     {
-        if ($savedIds === []) {
+        if ($bookmarks === ['messages' => [], 'replies' => []]) {
             return ['rows' => [], 'total' => 0, 'total_pages' => 0, 'page' => 1];
         }
         [$conditions, $parameters] = $this->conditions($userId, $supportsChatTitle);
-        if ($savedIds !== null) {
-            $conditions .= ' AND m.id IN (' . implode(', ', array_fill(0, count($savedIds), '?')) . ')';
-            $parameters = [...$parameters, ...$savedIds];
-        }
         $matchingSender = "JOIN users u ON u.id = m.user_id WHERE $conditions";
         $messageScope = "FROM messages m JOIN chats c ON c.id = m.chat_id
             JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ? $matchingSender";
         if (Chat::supportsSoftDelete()) {
             $messageScope .= ' AND c.deleted_at IS NULL';
         }
-        $counts = "SELECT COUNT(*) AS total $messageScope";
-        $hits = "SELECT m.id AS message_id, NULL AS thread_reply_id, m.created_at $messageScope";
-        $bindings = [$userId, ...$parameters];
-        if ($savedIds === null) {
-            $replyScope = ThreadReplies::MEMBER_ROOTS_SQL . " JOIN thread_replies m ON m.root_id = root.id AND m.deleted_at IS NULL $matchingSender";
-            $counts .= " UNION ALL SELECT COUNT(*) AS total $replyScope";
-            $hits .= " UNION ALL SELECT m.root_id, m.id, m.created_at $replyScope";
-            $bindings = [...$bindings, ...$bindings];
+        $replyScope = ThreadReplies::MEMBER_ROOTS_SQL . " JOIN thread_replies m ON m.root_id = root.id AND m.deleted_at IS NULL $matchingSender";
+        $messageBindings = $replyBindings = [$userId, ...$parameters];
+        if ($bookmarks !== null) {
+            $messageScope .= self::bookmarkCondition($bookmarks['messages']);
+            $replyScope .= self::bookmarkCondition($bookmarks['replies']);
+            $messageBindings = [...$messageBindings, ...$bookmarks['messages']];
+            $replyBindings = [...$replyBindings, ...$bookmarks['replies']];
         }
+        $counts = "SELECT COUNT(*) AS total $messageScope UNION ALL SELECT COUNT(*) AS total $replyScope";
+        $hits = "SELECT m.id AS message_id, NULL AS thread_reply_id, m.created_at $messageScope
+            UNION ALL SELECT m.root_id, m.id, m.created_at $replyScope";
+        $bindings = [...$messageBindings, ...$replyBindings];
         $perPage = 10;
         $total = (int)Database::query("SELECT SUM(total) FROM ($counts) AS match_counts", $bindings)->fetchColumn();
         $totalPages = max(1, (int)ceil($total / $perPage));
@@ -122,6 +121,12 @@ final class MessageSearch
             ORDER BY hit.created_at DESC, hit.message_id DESC, hit.thread_reply_id DESC";
         $rows = Database::query($query, [$userId, ...$bindings])->fetchAll();
         return ['rows' => $rows, 'total' => $total, 'total_pages' => $totalPages, 'page' => $page];
+    }
+
+    /** @param list<int> $ids */
+    private static function bookmarkCondition(array $ids): string
+    {
+        return $ids === [] ? ' AND 1 = 0' : ' AND m.id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')';
     }
 
     /** @return array{string, list<int|string>} */

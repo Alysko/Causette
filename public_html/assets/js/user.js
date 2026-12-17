@@ -1,28 +1,5 @@
 // Extracted from app.js for feature-focused organization.
 
-function navigateWithFallback(url, options = {}) {
-    const targetUrl = appPath(String(url || '').trim());
-    if (!targetUrl) return;
-
-    if (typeof window.navigateApp === 'function') {
-        window.navigateApp(targetUrl, options).catch(() => {
-            window.location.href = targetUrl;
-        });
-        return;
-    }
-
-    window.location.href = targetUrl;
-}
-
-async function reloadCurrentView(options = {}) {
-    if (typeof window.reloadAppView === 'function') {
-        const success = await window.reloadAppView(options).catch(() => false);
-        if (success) return;
-    }
-
-    window.location.reload();
-}
-
 async function sendFriendRequest(event) {
     event.preventDefault();
     const input = document.getElementById('friend-number');
@@ -30,16 +7,29 @@ async function sendFriendRequest(event) {
     await sendFriendRequestByValue(input.value);
 }
 
-async function sendFriendRequestByValue(userNumber) {
-    const result = await postForm('/friends/request', {
-        csrf_token: getCsrfToken(),
-        user_number: userNumber
-    });
+async function sendFriendRequestByValue(userNumber, button) {
+    const status = button?.parentElement.querySelector('[data-friend-request-status]');
+    if (status) {
+        status.textContent = '';
+        button.disabled = true;
+    }
 
-    if (result.success) {
-        showToast(uiText('friend_request_sent'), 'success');
+    let result;
+    try {
+        result = await postForm('/friends/request', {
+            csrf_token: getCsrfToken(),
+            user_number: userNumber,
+        }, { timeoutMs: 15000 });
+    } catch {
+        result = null;
+    }
+    const sent = result?.success === true && !Object.hasOwn(result, 'raw');
+    const message = sent ? uiText('friend_request_sent') : uiActionError(result?.error, 'unable_to_send_friend_request');
+    if (status) {
+        if (status.isConnected) status.textContent = message;
+        button.disabled = sent;
     } else {
-        showToast(uiActionError(result.error, 'unable_to_send_friend_request'), 'error');
+        showToast(message, sent ? 'success' : 'error');
     }
 }
 
@@ -588,16 +578,21 @@ function bindProfilePosts() {
     });
 }
 
-async function searchUsers(event) {
-    event.preventDefault();
-    const input = document.getElementById('user-search-input');
-    const results = document.getElementById('user-search-results');
-    const help = document.getElementById('user-search-help');
+async function searchUsers(event, panel) {
+    const typing = event.type === 'input';
+    if (!typing) event.preventDefault();
+    if (event.isComposing) return;
+    const input = panel ? panel.querySelector('input') : document.getElementById('user-search-input');
+    const results = panel ? panel.querySelector('[data-search-results]') : document.getElementById('user-search-results');
     if (!input || !results) return;
 
     const query = input.value.trim();
-    if (!query) return;
     const isValidSearch = /^[A-Za-z0-9-]+$/.test(query);
+    if (!query || (typing && (!isValidSearch || /^-+$/.test(query)))) {
+        input.setCustomValidity('');
+        if (panel) clearSearchResults(panel);
+        return;
+    }
     if (!isValidSearch) {
         const label = uiText('use_only_letters_numbers_and_dashes');
         input.setCustomValidity(label);
@@ -606,12 +601,27 @@ async function searchUsers(event) {
         return;
     }
     input.setCustomValidity('');
-    if (help) {
-        help.classList.add('hidden');
-    }
 
-    const res = await fetch(appPath(`/api/users/search?q=${encodeURIComponent(query)}`));
-    const data = await res.json();
+    const signal = beginSearch(results);
+    if (typing) {
+        await new Promise(resolve => setTimeout(resolve, 180));
+        if (signal.aborted || !results.isConnected) return;
+    }
+    let data;
+    try {
+        const parameters = new URLSearchParams({ q: query });
+        if (typing) parameters.set('suggest', '1');
+        const res = await fetch(appPath(`/api/users/search?${parameters}`), { signal });
+        data = await res.json();
+        if (signal.aborted || !results.isConnected) return;
+        if (!res.ok) {
+            showSearchError(results, data.error);
+            return;
+        }
+    } catch {
+        if (!signal.aborted && results.isConnected) showSearchError(results);
+        return;
+    }
     const users = data.users || [];
 
     const usersMarkup = users.map(user => `
@@ -636,12 +646,20 @@ function renderSearchResultAction(user) {
     const friendshipStatus = String(user.friendship_status || '').toLowerCase();
     const personalChatNumber = String(user.personal_chat_number || '').trim();
 
-    if (friendshipStatus === 'accepted' && personalChatNumber !== '') {
+    if (friendshipStatus === 'accepted') {
+        if (!personalChatNumber) {
+            return `<form method="post" action="${escapeHtml(appPath('/friends/chat'))}">
+                <input type="hidden" name="csrf_token" value="${escapeHtml(getCsrfToken())}">
+                <input type="hidden" name="user_id" value="${Number(user.id)}">
+                <button type="submit" class="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm">${escapeHtml(uiText('search_open_direct_message'))}</button>
+            </form>`;
+        }
         const chatUrl = appPath(`/c/${personalChatNumber}`);
         return `<a href="${escapeHtml(chatUrl)}" class="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm inline-flex items-center justify-center">${escapeHtml(uiText('search_open_direct_message'))}</a>`;
     }
 
-    return `<button class="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm" data-app-action="send-friend-request" data-user-number="${escapeHtml(formattedUserNumber)}">${escapeHtml(uiText('search_add_friend'))}</button>`;
+    return `<button type="button" class="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm" data-app-action="send-friend-request" data-user-number="${escapeHtml(formattedUserNumber)}">${escapeHtml(uiText('search_add_friend'))}</button>
+        <span class="block text-sm" data-friend-request-status role="status"></span>`;
 }
 
 function getAdminUserListNodes() {
@@ -844,6 +862,12 @@ function openAdminUserActionModal(config) {
     return true;
 }
 
+function adminUserActionError(result, fallbackKey) {
+    return result.reauthentication_required === true && typeof result.error === 'string'
+        ? result.error
+        : uiActionError(result.error, fallbackKey);
+}
+
 async function performAdminUserRoleAction(userId) {
     const safeUserId = Number(userId || 0);
     const currentState = getAdminUserState(safeUserId);
@@ -861,7 +885,7 @@ async function performAdminUserRoleAction(userId) {
     });
 
     if (!result.success) {
-        showToast(uiActionError(result.error, 'unable_to_change_user_group'), 'error');
+        showToast(adminUserActionError(result, 'unable_to_change_user_group'), 'error');
         return;
     }
 
@@ -913,7 +937,7 @@ async function performDeleteAdminUser(userId, retainMessages = false) {
     });
 
     if (!result.success) {
-        showToast(uiActionError(result.error, 'unable_to_delete_user'), 'error');
+        showToast(adminUserActionError(result, 'unable_to_delete_user'), 'error');
         return;
     }
 
@@ -1475,12 +1499,12 @@ function bindChatHeaderMenu() {
         }
     });
 
-    document.addEventListener('click', (event) => {
+    addChatViewListener(document, 'click', (event) => {
         if (menu.contains(event.target) || toggle.contains(event.target)) return;
         closeMenu();
     });
 
-    document.addEventListener('keydown', (event) => {
+    addChatViewListener(document, 'keydown', (event) => {
         if (event.key !== 'Escape') return;
         if (menu.classList.contains('hidden')) return;
         closeMenu();
@@ -1566,22 +1590,44 @@ function replaceElementMarkup(element, markup) {
     element.replaceChildren(fragment);
 }
 
-async function searchPostsPage(query, page) {
-    const results = document.getElementById('post-search-results');
+const searchRequests = new WeakMap();
+
+function clearSearchResults(container) {
+    for (const results of container.querySelectorAll('[data-search-results]')) {
+        searchRequests.get(results)?.abort();
+        searchRequests.delete(results);
+        results.replaceChildren();
+    }
+}
+
+function beginSearch(results) {
+    searchRequests.get(results)?.abort();
+    const request = new AbortController();
+    searchRequests.set(results, request);
+    results.innerHTML = `<p class="text-zinc-400 text-sm">${escapeHtml(uiText('search_pending'))}</p>`;
+    return request.signal;
+}
+
+function showSearchError(results, error) {
+    const message = document.createElement('p');
+    message.textContent = uiActionError(error, 'search_failed');
+    results.replaceChildren(message);
+}
+
+async function searchPostsPage(query, page, results = document.getElementById('post-search-results')) {
     if (!results) return;
 
-    results.innerHTML = `<p class="text-zinc-400 text-sm">${escapeHtml(uiText('search_pending'))}</p>`;
+    const signal = beginSearch(results);
 
     try {
-        const res = await fetch(appPath(`/api/posts/search?q=${encodeURIComponent(query)}&page=${page}`));
+        const res = await fetch(appPath(`/api/posts/search?q=${encodeURIComponent(query)}&page=${page}`), { signal });
+        const data = await res.json();
+        if (signal.aborted || !results.isConnected) return;
         if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            showToast(uiActionError(data.error, 'search_failed'), 'error');
-            results.innerHTML = '';
+            showSearchError(results, data.error);
             return;
         }
 
-        const data = await res.json();
         const posts = data.posts || [];
         const totalPages = Number(data.total_pages || 1);
         const currentPage = Number(data.page || 1);
@@ -1652,19 +1698,18 @@ async function searchPostsPage(query, page) {
         results.querySelectorAll('.js-post-search-page').forEach(btn => {
             btn.addEventListener('click', () => {
                 const targetPage = Number(btn.dataset.page || 1);
-                searchPostsPage(query, targetPage);
+                searchPostsPage(query, targetPage, results);
             });
         });
     } catch {
-        showToast(uiText('search_failed'), 'error');
-        results.innerHTML = '';
+        if (!signal.aborted && results.isConnected) showSearchError(results);
     }
 }
 
-async function searchPosts(event) {
+async function searchPosts(event, panel) {
     event.preventDefault();
-    const input = document.getElementById('post-search-input');
-    const help = document.getElementById('post-search-help');
+    const input = panel.querySelector('input');
+    const help = panel.querySelector('[data-search-help]');
     if (!input) return;
 
     const query = input.value.trim();
@@ -1677,30 +1722,22 @@ async function searchPosts(event) {
         help.classList.add('hidden');
     }
 
-    await searchPostsPage(query, 1);
+    await searchPostsPage(query, 1, panel.querySelector('[data-search-results]'));
 }
 
-let messageSearchRequest = null;
-
-async function searchMessagesPage(query, page, savedOnly = false) {
-    const results = document.getElementById('message-search-results');
+async function searchMessagesPage(query, page, savedOnly = false, results = document.getElementById('message-search-results')) {
     if (!results) return;
 
-    messageSearchRequest?.abort();
-    const request = new AbortController();
-    messageSearchRequest = request;
-    results.innerHTML = `<p class="text-zinc-400 text-sm">${escapeHtml(uiText('search_pending'))}</p>`;
+    const signal = beginSearch(results);
 
     try {
         const encoded = new URLSearchParams({q: query, page: String(page)});
         if (savedOnly) encoded.set('saved', '1');
-        const res = await fetch(appPath(`/api/messages/search?${encoded}`), { signal: request.signal });
-        const data = await res.json().catch(() => ({}));
-        if (request.signal.aborted || !results.isConnected) return;
+        const res = await fetch(appPath(`/api/messages/search?${encoded}`), { signal });
+        const data = await res.json();
+        if (signal.aborted || !results.isConnected) return;
         if (!res.ok) {
-            const error = document.createElement('p');
-            error.textContent = uiActionError(data.error, 'search_failed');
-            results.replaceChildren(error);
+            showSearchError(results, data.error);
             return;
         }
 
@@ -1769,23 +1806,20 @@ async function searchMessagesPage(query, page, savedOnly = false) {
         }
 
         results.querySelectorAll('.js-msg-search-page').forEach(btn => {
-            btn.addEventListener('click', () => {
+            btn.addEventListener('click', async () => {
                 const targetPage = Number(btn.dataset.page || 1);
-                searchMessagesPage(query, targetPage, savedOnly);
+                await searchMessagesPage(query, targetPage, savedOnly, results);
+                if (results.closest('dialog[open]')) results.querySelector('a')?.focus();
             });
         });
     } catch {
-        if (request.signal.aborted || !results.isConnected) return;
-        showToast(uiText('search_failed'), 'error');
-        results.innerHTML = '';
-    } finally {
-        if (messageSearchRequest === request) messageSearchRequest = null;
+        if (!signal.aborted && results.isConnected) showSearchError(results);
     }
 }
 
-async function searchMessages(event) {
+async function searchMessages(event, panel) {
     event.preventDefault();
-    const input = document.getElementById('message-search-input');
+    const input = panel.querySelector('input');
     if (!input) return;
 
     const query = input.value.trim();
@@ -1795,5 +1829,25 @@ async function searchMessages(event) {
         return;
     }
 
-    await searchMessagesPage(query, 1, savedOnly);
+    await searchMessagesPage(query, 1, savedOnly, panel.querySelector('[data-search-results]'));
+}
+
+function bindSearchForms(container, loadInitialResults = false) {
+    const handlers = { users: searchUsers, messages: searchMessages, posts: searchPosts };
+    for (const form of container?.querySelectorAll('[data-search-form]') ?? []) {
+        if (form.dataset.bound) continue;
+        form.dataset.bound = '1';
+        const panel = form.closest('[data-search-panel]');
+        const handler = handlers[form.dataset.searchForm];
+        form.addEventListener('submit', event => handler(event, panel));
+        if (handler === searchUsers) {
+            form.querySelector('input').addEventListener('input', event => handler(event, panel));
+        }
+
+        if (loadInitialResults && handler === searchMessages) {
+            const query = form.querySelector('input').value.trim();
+            const savedOnly = form.dataset.savedOnly === '1';
+            if (savedOnly || query) searchMessagesPage(query, 1, savedOnly, panel.querySelector('[data-search-results]'));
+        }
+    }
 }

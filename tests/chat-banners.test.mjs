@@ -6,6 +6,7 @@ import { createContext, runInContext } from 'node:vm';
 const source = readFileSync(new URL('../public_html/assets/js/chat.js', import.meta.url), 'utf8');
 const drafts = readFileSync(new URL('../public_html/assets/js/composer-drafts.js', import.meta.url), 'utf8');
 const fileExtensions = readFileSync(new URL('../public_html/assets/js/file-extensions.js', import.meta.url), 'utf8');
+const linkPreviews = readFileSync(new URL('../public_html/assets/js/link-previews.js', import.meta.url), 'utf8');
 
 function node(tagName) {
     const classes = new Set();
@@ -69,8 +70,10 @@ function fixture(i18n = {}) {
         currentChat: { id: 1, type: 'group', is_group_member: true },
         currentUserId: 7,
         document: {
+            addEventListener() {},
             getElementById: element,
             createDocumentFragment: () => node('#fragment'),
+            createRange: () => ({ createContextualFragment: markup => ({ markup, querySelectorAll: () => [] }) }),
             createElement: node,
             createTextNode: (text) => text,
         },
@@ -81,6 +84,7 @@ function fixture(i18n = {}) {
         normalizeChatType: (type) => type,
     });
     runInContext(fileExtensions, context);
+    runInContext(linkPreviews, context);
     runInContext(source, context);
     runInContext(drafts, context);
     context.canCurrentUserPinMessages = () => true;
@@ -276,15 +280,27 @@ test('ArrowUp in the empty composer opens the newest eligible own message', () =
     assert.deepEqual(opened, [2]);
 });
 
+function sidebarSections(element) {
+    const list = element('chat-sidebar-list');
+    const groups = node('div');
+    const direct = node('div');
+    const sections = [['group', groups], ['personal', direct]].map(([type, items]) => ({
+        dataset: { sidebarChatSection: type },
+        querySelector: selector => selector === '[data-sidebar-chat-items]' ? items : null,
+    }));
+    list.contains = () => false;
+    list.querySelectorAll = selector => selector === '[data-sidebar-chat-section]' ? sections : [];
+    return { groups, direct, sections };
+}
+
 test('the unread sidebar filter persists and tracks updated unread counts for all chat types', () => {
     const { context, element } = fixture();
-    const list = element('chat-sidebar-list');
+    const { groups, direct } = sidebarSections(element);
     let stored = 'unread';
     context.window.localStorage = {
         getItem: () => stored,
         setItem: (_, value) => { stored = value; },
     };
-    list.contains = () => false;
     const toggle = element('chat-sidebar-mode-toggle');
     const unreadButton = node('button');
     unreadButton.dataset.chatSidebarMode = 'unread';
@@ -302,33 +318,34 @@ test('the unread sidebar filter persists and tracks updated unread counts for al
         renderSidebarList();
     `, context);
     assert.equal(unreadButton['aria-pressed'], 'true');
-    assert.deepEqual(Array.from(list.children), ['2', '3']);
+    assert.deepEqual(Array.from(groups.children), ['3']);
+    assert.deepEqual(Array.from(direct.children), ['2']);
 
     runInContext(`
         sidebarChatsCache[1].unread_count = 0;
         renderSidebarList();
     `, context);
-    assert.deepEqual(Array.from(list.children), ['3']);
+    assert.deepEqual(Array.from(groups.children), ['3']);
+    assert.equal(direct.textContent, 'Aucune conversation non lue');
     runInContext(`
         sidebarChatsCache[2].unread_count = 0;
         setStoredSidebarMode(sidebarMode);
         renderSidebarList();
     `, context);
     assert.equal(stored, 'unread');
-    assert.equal(list.textContent, 'Aucune conversation non lue');
+    assert.equal(groups.textContent, 'Aucune conversation non lue');
 });
 
 test('a sidebar refresh keeps existing group links until the displayed list changes', () => {
     const { context, element } = fixture();
-    const list = element('chat-sidebar-list');
-    list.contains = () => false;
+    const { groups } = sidebarSections(element);
     element('chat-sidebar-mode-toggle').querySelectorAll = () => [];
     context.uiText = String;
     context.buildSidebarChatNode = chat => ({ number: chat.chat_number, unread: chat.unread_count });
 
     const render = (unread) => {
         runInContext(`sidebarChatsCache = [{ chat_number: '1', type: 'group', unread_count: ${unread} }]; renderSidebarList();`, context);
-        return list.children[0];
+        return groups.children[0];
     };
 
     const firstLink = render(0);
@@ -340,8 +357,7 @@ test('a sidebar refresh keeps existing group links until the displayed list chan
 
 test('sidebar links put the localized conversation type icon before the title in every filter', () => {
     const { context, element } = fixture();
-    const list = element('chat-sidebar-list');
-    list.contains = () => false;
+    const { groups, direct, sections } = sidebarSections(element);
     element('chat-sidebar-mode-toggle').querySelectorAll = () => [];
     context.window.location = { pathname: '/c/1' };
     context.formatNumber = String;
@@ -350,36 +366,38 @@ test('sidebar links put the localized conversation type icon before the title in
         { chat_number: 1, chat_title: 'Alpha', type: 'group' },
         { chat_number: 2, chat_title: 'Camille', type: 'personal' },
     ]; renderSidebarList();`, context);
-    const [group, direct] = list.children;
+    const group = groups.children[0];
+    const privateChat = direct.children[0];
     function checkLink(link, type, icon, label, title) {
         assert.equal(link.dataset.sidebarChatType, type);
-        const [typeIndicator, name] = link.children[0].children;
-        assert.match(typeIndicator.children[0].className, new RegExp(icon));
-        assert.equal(typeIndicator.children[0].getAttribute('aria-hidden'), 'true');
-        assert.equal(typeIndicator.children[1].className, 'sr-only');
-        assert.equal(typeIndicator.children[1].textContent, label);
+        const [typeIndicator, name] = link.children;
+        const [glyph, accessibleType] = typeIndicator.children;
+        assert.match(glyph.className, new RegExp(icon));
+        assert.equal(glyph.getAttribute('aria-hidden'), 'true');
+        assert.equal(accessibleType.className, 'sr-only');
+        assert.equal(accessibleType.textContent, label);
         assert.equal(name.textContent, title);
     }
     checkLink(group, 'group', 'fa-comments', 'Groupe', 'Alpha');
-    checkLink(direct, 'personal', 'fa-user', 'MP', 'Camille');
-    assert.ok(!group.children[0].children.some(child => child.className?.includes('fa-star')));
+    checkLink(privateChat, 'personal', 'fa-user', 'MP', 'Camille');
+    assert.ok(!group.children.some(child => child.className?.includes('fa-star')));
     assert.equal(group.getAttribute('aria-current'), 'page');
-    assert.equal(direct.getAttribute('aria-current'), undefined);
+    assert.equal(privateChat.getAttribute('aria-current'), undefined);
     context.updateSidebarLinkCurrent(group, '/c/2');
-    context.updateSidebarLinkCurrent(direct, '/c/2');
+    context.updateSidebarLinkCurrent(privateChat, '/c/2');
     assert.equal(group.getAttribute('aria-current'), undefined);
-    assert.equal(direct.getAttribute('aria-current'), 'page');
+    assert.equal(privateChat.getAttribute('aria-current'), 'page');
     runInContext("sidebarCustomChatNumbers = ['1', '2']; renderSidebarList();", context);
-    for (const link of list.children) {
-        assert.ok(link.children[0].children.some(child => child.getAttribute('aria-label') === 'favorite'),
+    for (const link of [...groups.children, ...direct.children]) {
+        assert.ok(link.children.some(child => child.getAttribute('aria-label') === 'favorite'),
             'Adding a group or direct chat to Favorites updates the star in the mixed list');
     }
     runInContext("sidebarMode = 'group'; renderSidebarList();", context);
-    assert.equal(list.children.length, 1);
-    checkLink(list.children[0], 'group', 'fa-comments', 'Groupe', 'Alpha');
+    assert.deepEqual(sections.map(section => section.hidden), [false, true]);
+    checkLink(groups.children[0], 'group', 'fa-comments', 'Groupe', 'Alpha');
     runInContext("sidebarMode = 'pm'; renderSidebarList();", context);
-    assert.equal(list.children.length, 1);
-    checkLink(list.children[0], 'personal', 'fa-user', 'MP', 'Camille');
+    assert.deepEqual(sections.map(section => section.hidden), [true, false]);
+    checkLink(direct.children[0], 'personal', 'fa-user', 'MP', 'Camille');
 });
 
 test('sidebar and live typing text follow the selected language', () => {
@@ -388,7 +406,7 @@ test('sidebar and live typing text follow the selected language', () => {
     context.formatNumber = Number;
     context.uiLanguage = () => 'fr';
     context.uiText = (key, values = {}) => ({
-        you: 'Vous',
+        sidebar_direct: 'MP',
         sidebar_chat_number: `Conversation ${values.number}`,
         sidebar_favorites_empty: 'Aucune conversation favorite',
         typing_one: `${values.name} écrit`,
@@ -397,13 +415,13 @@ test('sidebar and live typing text follow the selected language', () => {
     const row = context.buildSidebarChatNode({
         chat_number: '42', type: 'personal', last_message: 'Hello!', last_message_user_id: 7,
     });
-    assert.match(row.textContent, /Conversation 42.*Vous: Hello!/);
+    assert.equal(row.textContent, 'MPConversation 42', 'The last message is omitted from the title-only sidebar');
 
-    const list = element('chat-sidebar-list');
-    list.contains = () => false;
+    const { groups, direct } = sidebarSections(element);
     element('chat-sidebar-mode-toggle').querySelectorAll = () => [];
     runInContext("sidebarMode = 'custom'; renderSidebarList();", context);
-    assert.equal(list.textContent, 'Aucune conversation favorite');
+    assert.equal(groups.textContent, 'Aucune conversation favorite');
+    assert.equal(direct.textContent, 'Aucune conversation favorite');
 
     context.renderTypingIndicator([{ username: 'Lina' }]);
     assert.equal(element('typing-indicator').textContent, 'Lina écrit...');
@@ -427,8 +445,7 @@ test('favorites reuse the saved list and keep group and private conversations in
         calls.push([path, data.chat_numbers]);
         return { success: true };
     };
-    const list = element('chat-sidebar-list');
-    list.contains = () => false;
+    const { groups, direct } = sidebarSections(element);
     element('chat-sidebar-mode-toggle').querySelectorAll = () => [];
     runInContext(`sidebarMode = 'custom'; sidebarChatsCache = [
         { chat_number: '1', type: 'personal', chat_title: 'Lina' },
@@ -438,21 +455,27 @@ test('favorites reuse the saved list and keep group and private conversations in
 
     await context.fetchSidebarCustomConfig();
     context.renderSidebarList();
-    assert.deepEqual(list.children.map(row => row.dataset.sidebarChatNumber), ['2', '1']);
-    await context.removeChatFromCustomSidebar('2');
+    const ids = section => section.children.map(row => row.dataset.sidebarChatNumber);
+    assert.deepEqual(ids(groups), ['2']);
+    assert.deepEqual(ids(direct), ['1']);
+    await context.reorderCustomSidebarChats('1', '2');
     await context.addChatToCustomSidebar('3');
-    assert.deepEqual(list.children.map(row => row.dataset.sidebarChatNumber), ['1', '3']);
+    await context.reorderCustomSidebarChats('3', '2');
+    assert.deepEqual(ids(groups), ['3', '2']);
+    assert.deepEqual(ids(direct), ['1']);
+    await context.removeChatFromCustomSidebar('2');
+    assert.deepEqual(ids(groups), ['3']);
     assert.deepEqual(calls, [
         '/api/chats/sidebar-custom',
-        ['/api/chats/sidebar-custom', '["1"]'],
-        ['/api/chats/sidebar-custom', '["1","3"]'],
+        ['/api/chats/sidebar-custom', '["2","1","3"]'],
+        ['/api/chats/sidebar-custom', '["3","2","1"]'],
+        ['/api/chats/sidebar-custom', '["3","1"]'],
     ]);
 });
 
 test('a bot message is labeled even next to messages by its owner', () => {
     const { context, element } = fixture();
     const container = element('messages');
-    context.document.createRange = () => ({ createContextualFragment: (markup) => markup });
     context.MESSAGE_SCROLL_BOTTOM_THRESHOLD_PX = 72;
     context.getProfileUrlForUser = () => '/u/0000-0000-0000-0007';
     context.renderAvatarMarkup = () => '<span>Member avatar</span>';
@@ -466,7 +489,7 @@ test('a bot message is labeled even next to messages by its owner', () => {
         { ...owner, id: 3 }
     ], { scrollMode: 'bottom' });
 
-    const [markup] = container.children;
+    const [{ markup }] = container.children;
     const bot = markup.split('data-message-id="2"')[1].split('data-message-id="3"')[0];
     assert.match(bot, /data-bot-badge[^>]*>Bot<\/span>/);
     assert.match(bot, /&lt;b&gt;member&lt;\/b&gt;/);
@@ -485,20 +508,19 @@ test('combined system events use singular and plural labels in the selected lang
         language: 'fr',
     });
     const container = element('messages');
-    context.document.createRange = () => ({ createContextualFragment: (markup) => markup });
     context.MESSAGE_SCROLL_BOTTOM_THRESHOLD_PX = 72;
     const event = (id) => ({ id, is_system_event: true, event_type: 'group_created', content: 'Événement' });
     const events = [event(1), event(2), event(3), event(4)];
 
     context.renderMessages(events.slice(0, 3), { scrollMode: 'bottom' });
-    assert.match(container.children[0], /Afficher 1 autre événement/);
+    assert.match(container.children[0].markup, /Afficher 1 autre événement/);
     context.renderMessages(events, { scrollMode: 'bottom' });
-    assert.match(container.children[0], /Afficher 2 autres événements/);
+    assert.match(container.children[0].markup, /Afficher 2 autres événements/);
 
     const groupKey = context.buildSystemEventGroupKey(1, events);
     context.setSystemEventGroupExpanded(1, groupKey, true);
     context.renderMessages(events, { scrollMode: 'bottom' });
-    assert.match(container.children[0], /Masquer 2 événements/);
+    assert.match(container.children[0].markup, /Masquer 2 événements/);
 });
 
 test('a chat composer sends attachments with empty text or with a caption in the same request', async () => {
@@ -735,6 +757,7 @@ for (const mutation of [
 
 test('a completed attachment stays visible when the sender clicks the caption or elsewhere', () => {
     const { context, element } = fixture();
+    context.AbortController = AbortController;
     const listeners = new Map();
     for (const id of ['chat-view', 'message-input', 'attachments-toggle', 'attachments-list',
         'attachments-file-input', 'attachments-select-button', 'attachments-drawer']) {
@@ -829,8 +852,15 @@ test('a size limit from the web server still shows the attachment size error', a
     assert.equal(element('attachment-upload-error').textContent, 'File exceeds the upload limit.');
 });
 
+function hydrateFixturePoll(context, data) {
+    const card = node('div');
+    card.dataset.pollPayload = JSON.stringify(data);
+    context.hydratePollCards({ querySelectorAll: () => [card] });
+    return card;
+}
+
 test('poll labels and tooltips are literal and malformed values cannot enable actions', () => {
-    const { context, element } = fixture();
+    const { context } = fixture();
     const labels = ['<mark>Thé</mark>', 'Café & lait'];
     const poll = {
         id: 12,
@@ -840,25 +870,24 @@ test('poll labels and tooltips are literal and malformed values cannot enable ac
         creator_username: 'tester',
         options: labels.map((option_text, index) => ({ id: index + 1, option_text, voters: ['<b>peer</b>'] })),
     };
-    context.renderActivePollBanner(poll);
-    assert.equal(element('active-poll-question').textContent, poll.question);
-    const [first, second] = element('active-poll-options').children;
+    const [, question, , options] = hydrateFixturePoll(context, poll).children;
+    assert.equal(question.textContent, poll.question);
+    const [first, second] = options.children;
     assert.equal(first.children[0].children[0].textContent, labels[0]);
     assert.equal(first.title, '<b>peer</b>');
     assert.equal(second.disabled, false);
 
-    assert.doesNotThrow(() => context.renderActivePollBanner({
+    const invalid = hydrateFixturePoll(context, {
         ...poll,
         total_votes: { toString: null },
         options: [{ id: { toString: null }, option_text: 'Invalid option' }, poll.options[0]],
-    }));
-    assert.equal(element('active-poll-banner').dataset.activePollId, '0');
-    assert.equal(element('active-poll-options').children.length, 0);
-    assert.equal(element('active-poll-expire').disabled, true);
+    });
+    assert.equal(invalid.dataset.pollId, undefined);
+    assert.equal(invalid.children.length, 0);
 });
 
 test('live poll metadata and accessible option labels use the selected language', () => {
-    const { context, element } = fixture({
+    const { context } = fixture({
         language: 'fr',
         labels: {
             poll_expires_at: 'Se termine le {time}',
@@ -881,30 +910,27 @@ test('live poll metadata and accessible option labels use the selected language'
             { id: 2, option_text: 'Thé', vote_count: 2 },
         ],
     };
-    context.renderActivePollBanner(poll);
-    const [first, second] = element('active-poll-options').children;
-    assert.equal(element('active-poll-meta').textContent, 'Se termine le 15 novembre · 2 votes · par Porte-parole {votes}');
+    const [, , meta, options] = hydrateFixturePoll(context, poll).children;
+    const [first, second] = options.children;
+    assert.equal(meta.textContent, 'Se termine le 15 novembre · 2 votes · par Porte-parole {votes}');
     assert.equal(first['aria-label'], '<b>Café</b> {votes} (0 vote)');
     assert.equal(first.title, 'Aucun vote pour le moment');
     assert.equal(second['aria-label'], 'Thé (2 votes)');
 });
 
-test('the poll banner accepts ten options and rejects an oversized list', () => {
-    const { context, element } = fixture();
+test('the poll card accepts ten options and rejects an oversized list', () => {
+    const { context } = fixture();
     const options = Array.from({ length: 11 }, (_, index) => ({ id: index + 1, option_text: `Option ${index + 1}` }));
     const poll = { id: 10, status: 'active', question: 'Many options' };
 
-    context.renderActivePollBanner({ ...poll, options: options.slice(0, 10) });
-    assert.equal(element('active-poll-options').children.length, 10);
-    context.renderActivePollBanner({ ...poll, options });
-    assert.equal(element('active-poll-options').children.length, 0);
-    assert.equal(element('active-poll-expire').disabled, true);
+    const [, , , renderedOptions] = hydrateFixturePoll(context, { ...poll, options: options.slice(0, 10) }).children;
+    assert.equal(renderedOptions.children.length, 10);
+    assert.equal(hydrateFixturePoll(context, { ...poll, options }).children.length, 0);
 });
 
 test('a completed refresh cannot update a conversation opened after it started', async () => {
     const { context } = fixture();
     const updated = [];
-    context.renderActivePollBanner = (value) => updated.push(value);
     context.renderPinnedMessageBanner = (value) => updated.push(value);
     context.renderMessages = () => {};
     context.updatePersonalChatHeaderStatusFromMessages = () => {};
@@ -920,6 +946,15 @@ test('a completed refresh cannot update a conversation opened after it started',
     assert.equal(context.currentChat.pinned_message, undefined);
 });
 
+test('thread replies and unread state invalidate the fallback message signature', () => {
+    const context = createContext({ normalizeMentionMap: value => value });
+    runInContext(source.slice(source.indexOf('function buildMessagesSignature'), source.indexOf('function getSystemEventExpandedGroupSet')), context);
+    const message = { id: 8, content: 'Root', thread_replies: 1, thread_unread: false };
+    const read = context.buildMessagesSignature([message]);
+    assert.notEqual(read, context.buildMessagesSignature([{ ...message, thread_replies: 2 }]));
+    assert.notEqual(read, context.buildMessagesSignature([{ ...message, thread_unread: true }]));
+});
+
 test('background refreshes pass the rendered timeline revision and still apply live typing', async () => {
     const { context, element } = fixture();
     const revision = 'a'.repeat(64);
@@ -930,7 +965,6 @@ test('background refreshes pass the rendered timeline revision and still apply l
     element('messages').querySelector = () => editing ? {} : null;
     context.renderMessages = (messages) => rendered.push(messages[0].content);
     context.renderPinnedMessageBanner = () => {};
-    context.renderActivePollBanner = () => {};
     context.updatePersonalChatHeaderStatusFromMessages = () => {};
     context.renderTypingIndicator = (users) => typing.push(users[0]?.username);
     context.refreshChatCallStatusBar = () => {};
@@ -970,7 +1004,6 @@ test('an incoming message does not discard an active edit', async () => {
     context.fetch = async () => ({ ok: true, json: async () => ({ messages: [{ id: 4, content: 'New message' }] }) });
     context.renderMessages = (messages) => rendered.push(messages[0].id);
     context.renderPinnedMessageBanner = () => {};
-    context.renderActivePollBanner = () => {};
     context.updatePersonalChatHeaderStatusFromMessages = () => {};
     context.renderTypingIndicator = () => {};
     context.refreshChatCallStatusBar = () => {};

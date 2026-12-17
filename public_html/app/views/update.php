@@ -10,13 +10,20 @@ ob_start();
     <dt><?= $tr('ui.uploaded_causette_version') ?></dt>
     <dd><?= htmlspecialchars($appVersion, ENT_QUOTES, 'UTF-8') ?></dd>
 </dl>
+<?php if (!empty($failureReference)): ?>
+    <p role="alert"><?= $tr('ui.update_failed_reference', ['reference' => $failureReference]) ?></p>
+    <p><a href="<?= htmlspecialchars(base_path('/update'), ENT_QUOTES, 'UTF-8') ?>"><?= $tr('ui.open_the_update_page') ?></a></p>
+<?php endif; ?>
 <?php if ($recentAuthentication): ?>
-    <?php if ($reactionSteps !== null && version_compare($dbVersion, '1.0.4', '<')): ?>
-        <p><?= $tr('ui.reaction_upgrade_progress', ['count' => $reactionSteps]) ?></p>
+    <?php if (version_compare($dbVersion, '1.0.4', '<')): ?>
+        <?php if ($reactionSteps !== null): ?>
+            <p><?= $tr('ui.reaction_upgrade_progress', ['count' => $reactionSteps]) ?></p>
+        <?php endif; ?>
         <p><?= $tr('ui.reaction_upgrade_permissions') ?></p>
     <?php elseif (empty($apiLimitsUpgrade) && empty($groupNotificationsUpgrade) && empty($openMojiUpgrade)
         && empty($threadsUpgrade) && empty($draftsUpgrade) && empty($documentsUpgrade) && empty($documentFoldersUpgrade)
-        && empty($conversationActionsUpgrade) && empty($documentFolderColorsUpgrade)): ?>
+        && empty($conversationActionsUpgrade) && empty($documentFolderColorsUpgrade) && empty($threadReadStatesUpgrade)
+        && empty($friendshipScopeUpgrade) && empty($threadParityUpgrade)): ?>
         <p><?= $tr('ui.this_update_uses_the_existing_database') ?></p>
     <?php endif; ?>
     <?php if (!empty($apiLimitsUpgrade)): ?>
@@ -45,6 +52,18 @@ ob_start();
     <?php endif; ?>
     <?php if (!empty($documentFolderColorsUpgrade)): ?>
         <p><?= $tr('documents.folder_colors_upgrade') ?></p>
+    <?php endif; ?>
+    <?php if (!empty($threadReadStatesUpgrade)): ?>
+        <p><?= $tr('ui.thread_read_states_upgrade') ?></p>
+    <?php endif; ?>
+    <?php if (!empty($friendshipScopeUpgrade)): ?>
+        <p><?= $tr('ui.friendship_scope_upgrade') ?></p>
+    <?php endif; ?>
+    <?php if (!empty($threadParityUpgrade)): ?>
+        <p><?= $tr('ui.thread_parity_upgrade') ?></p>
+    <?php endif; ?>
+    <?php if (!empty($linkPreviewsUpgrade)): ?>
+        <p><?= $tr('ui.link_previews_upgrade') ?></p>
     <?php endif; ?>
     <form method="post" action="<?= htmlspecialchars(base_path('/update'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">

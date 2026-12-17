@@ -25,6 +25,16 @@ final class MutationController extends ChatController
     {
         throw new MutationResponse($status, $data);
     }
+
+    protected function view($view, $data = []): never
+    {
+        throw new MutationResponse(200, ['view' => $view]);
+    }
+
+    protected function redirect($url): never
+    {
+        throw new MutationResponse(302, ['location' => $url]);
+    }
 }
 
 final class MutationNotificationController extends NotificationController
@@ -98,6 +108,8 @@ final class Database
         if (str_contains($sql, 'GET_LOCK') || str_contains($sql, 'RELEASE_LOCK')) {
             self::$attachmentLockHeld = str_contains($sql, 'GET_LOCK');
             $sql = 'SELECT 1 WHERE ? IS NOT NULL';
+        } elseif (str_contains($sql, 'INFORMATION_SCHEMA.TABLES')) {
+            $sql = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'polls'";
         } elseif (str_contains($sql, 'INFORMATION_SCHEMA.COLUMNS')) {
             $sql = "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'deleted_at'";
         }
@@ -145,6 +157,22 @@ final class Attachment
 {
     public static int $deletions = 0;
     public static array $expiredReplyAttachments = [];
+    public static array $authorizedChatCleanups = [];
+    public static ?Closure $beforeChatDeletionCheck = null;
+
+    public static function deleteChatWithFiles(int $chatId, callable $deleteChat, ?callable $mayDelete = null): bool
+    {
+        return \Causette\Storage\AttachmentBudget::locked(static function () use ($chatId, $mayDelete): bool {
+            if (self::$beforeChatDeletionCheck !== null) {
+                (self::$beforeChatDeletionCheck)();
+            }
+            if ($mayDelete === null || !$mayDelete()) {
+                return false;
+            }
+            self::$authorizedChatCleanups[] = $chatId;
+            return true;
+        }, false);
+    }
 
     public static function markPendingSubmitted(int $chatId, int $owner, int $messageId, array $ids, ?int $replyId = null): bool
     {
@@ -366,13 +394,17 @@ if (!$legacy) {
     Database::$connection->exec(<<<'SQL'
         ALTER TABLE users ADD COLUMN email TEXT;
         ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0;
+        ALTER TABLE users ADD COLUMN avatar_filename TEXT;
+        ALTER TABLE chats ADD COLUMN created_by INTEGER DEFAULT 1;
+        ALTER TABLE chat_members ADD COLUMN role TEXT DEFAULT 'member';
         ALTER TABLE messages ADD COLUMN bot_name TEXT;
         CREATE TABLE friends (user_id INTEGER, friend_id INTEGER, status TEXT);
         CREATE TABLE notifications (id INTEGER PRIMARY KEY, user_id INTEGER, type TEXT, title TEXT,
             message TEXT, link TEXT, read INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE thread_replies (id INTEGER PRIMARY KEY, root_id INTEGER, user_id INTEGER, client_key TEXT,
             content TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, edited_at TEXT, deleted_at TEXT,
-            original_content_digest TEXT, UNIQUE (root_id, user_id, client_key));
+            original_content_digest TEXT, quoted_reply_id INTEGER, UNIQUE (root_id, user_id, client_key));
+        CREATE TABLE thread_reply_pins (root_id INTEGER PRIMARY KEY, reply_id INTEGER);
         CREATE TABLE thread_followers (root_id INTEGER, user_id INTEGER, PRIMARY KEY (root_id, user_id));
         CREATE TABLE thread_reply_reactions (reply_id INTEGER, user_id INTEGER, reaction_code TEXT);
         ALTER TABLE attachments ADD COLUMN thread_reply_id INTEGER;
@@ -663,3 +695,73 @@ if (!$legacy) {
     }
     echo "Random draws use eligible members and supplied choices without changing ordinary messages.\n";
 }
+
+Database::$connection->exec(<<<'SQL'
+    ALTER TABLE chats ADD COLUMN title TEXT;
+    ALTER TABLE chat_members ADD COLUMN joined_at TEXT;
+    INSERT INTO chats (id, type, chat_number, title) VALUES
+        (11, 'personal', '1000000000000011', 'Shared conversation'),
+        (12, 'personal', '1000000000000012', 'Removed user'),
+        (13, 'dm', '1000000000000013', 'Legacy removed user'),
+        (14, 'group', '1000000000000014', 'Group conversation');
+    INSERT INTO chat_members (chat_id, user_id) VALUES (11, 1), (11, 2), (12, 1), (13, 1), (14, 1);
+    SQL);
+if (!$legacy) {
+    Database::query("UPDATE chats SET deleted_at = CURRENT_TIMESTAMP WHERE id = 13");
+}
+
+$confirmationCases = [
+    'shared direct conversation' => ['1000-0000-0000-0011', 1, 'user', 302],
+    'administrator in a shared direct conversation' => ['1000-0000-0000-0011', 2, 'admin', 302],
+    'sole participant after account removal' => ['1000-0000-0000-0012', 1, 'user', 200],
+    'outsider to the remaining history' => ['1000-0000-0000-0012', 2, 'user', 302],
+    'archived conversation or legacy direct conversation' => ['1000-0000-0000-0013', 1, 'user', $legacy ? 200 : 302],
+    'group member' => ['1000-0000-0000-0014', 1, 'user', 302],
+    'anonymous viewer' => ['1000-0000-0000-0012', 0, 'user', 401],
+];
+foreach ($confirmationCases as $scenario => [$number, $viewer, $role, $expected]) {
+    Auth::$viewer = $viewer;
+    Auth::$role = $role;
+    try {
+        (new MutationController())->deletePersonalByNumber(['chat_number' => $number]);
+        throw new LogicException('Expected a direct conversation deletion confirmation response.');
+    } catch (MutationResponse $response) {
+        if ($response->status !== $expected
+            || ($expected === 200 && $response->payload['view'] !== 'chat_delete_confirm')
+            || ($expected === 302 && $response->payload['location'] !== '/')
+        ) {
+            throw new RuntimeException("Unexpected deletion confirmation for $scenario, received HTTP {$response->status}.");
+        }
+    }
+}
+echo "Direct conversation deletion confirmation requires the sole remaining membership.\n";
+
+Auth::$viewer = 1;
+Auth::$role = 'user';
+Auth::$csrfValid = true;
+$number = '1000-0000-0000-0012';
+try {
+    (new MutationController())->deletePersonalByNumberConfirm(['chat_number' => $number]);
+    throw new LogicException('Expected to redirect after scheduling direct conversation cleanup.');
+} catch (MutationResponse $response) {
+    if ($response->status !== 302 || $response->payload['location'] !== '/'
+        || Attachment::$authorizedChatCleanups !== [12]
+    ) {
+        throw new RuntimeException('The sole participant could not authorize direct conversation cleanup.');
+    }
+}
+
+Attachment::$beforeChatDeletionCheck = static function (): void {
+    Database::query('INSERT INTO chat_members (chat_id, user_id) VALUES (12, 2)');
+};
+try {
+    (new MutationController())->deletePersonalByNumberConfirm(['chat_number' => $number]);
+    throw new LogicException('Expected to redirect after refusing direct conversation cleanup.');
+} catch (MutationResponse $response) {
+    if ($response->status !== 302 || $response->payload['location'] !== "/c/$number/delete?error=delete_failed"
+        || Attachment::$authorizedChatCleanups !== [12]
+    ) {
+        throw new RuntimeException('Direct conversation cleanup must recheck membership under the attachment lock.');
+    }
+}
+echo "Direct conversation cleanup rechecks the sole remaining membership under the attachment lock.\n";
